@@ -16,10 +16,11 @@ export default function Processing() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const { pages, setInvoice, setItems, loadSample } = usePurchase.getState();
+      const { pages, setInvoice, setItems, clearExtraction } = usePurchase.getState();
       // Clear the previous bill so it can never appear as the result of this one.
-      loadSample();
+      clearExtraction();
       try {
+        if (!pages.length) throw new Error('Add at least one bill image.');
         if (pages.some((p) => p.kind === 'pdf')) {
           throw new Error('PDF files cannot be read on the phone yet. Add photos of the bill instead.');
         }
@@ -31,8 +32,8 @@ export default function Processing() {
         }
         const result = parseBill(words, VENDORS, MEDICINES);
         if (cancelled) return;
-        if (!result.items.length) {
-          throw new Error('No medicine table was found. Retake the photo flat, in good light, with the column headings visible.');
+        if (!words.some(page => page.length)) {
+          throw new Error('No readable text found. Retake the photo flat, in good light.');
         }
         setInvoice(result.invoice);
         setItems(result.items);
@@ -54,9 +55,9 @@ export default function Processing() {
         <>
           {error ? (
             <Button
-              title="Open sample bill instead"
+              title="Enter purchase manually"
               onPress={() => {
-                usePurchase.getState().loadSample();
+                usePurchase.getState().clearExtraction();
                 router.replace('/match');
               }}
             />

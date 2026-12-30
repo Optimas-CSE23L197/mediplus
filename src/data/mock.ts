@@ -28,12 +28,14 @@ export type Item = {
   pack: string;
   batch: string;
   expiry: string; // MM/YY
-  qty: number;
-  free: number;
-  mrp: number;
-  rate: number;
-  discount: number;
-  gst: number;
+  hsn?: string;
+  printedAmount?: number | null;
+  qty: number | null;
+  free: number | null;
+  mrp: number | null;
+  rate: number | null;
+  discount: number | null;
+  gst: number | null;
 };
 
 export type Invoice = {
@@ -43,7 +45,8 @@ export type Invoice = {
   gstin: string;
   number: string;
   date: string; // DD/MM/YYYY
-  printedTotal: number;
+  printedTotal: number | null;
+  extractionWarnings?: string[];
 };
 
 export const SAMPLE_INVOICE: Invoice = {
@@ -65,7 +68,7 @@ export const SAMPLE_ITEMS: Item[] = [
 
 export type Status = 'draft' | 'submitted' | 'failed';
 
-export type Bill = { id: string; vendor: string; number: string; date: string; amount: number; status: Status };
+export type Bill = { id: string; vendor: string; number: string; date: string; amount: number | null; status: Status; vendorCode?: string };
 
 export const HISTORY: Bill[] = [
   { id: 'h1', vendor: 'Eastern Medico Supply', number: 'EMS-4471', date: '29 Dec', amount: 12480, status: 'draft' },

@@ -8,7 +8,7 @@ import { C, R, S } from '@/constants/theme';
 import { usePurchase } from '@/store/purchase';
 
 export default function Home() {
-  const { user, history, newBill, loadSample } = usePurchase();
+  const { user, history, newBill, openDraft } = usePurchase();
   const count = (status: string) => history.filter((b) => b.status === status).length;
 
   return (
@@ -25,7 +25,7 @@ export default function Home() {
         </View>
         <View style={{ flex: 1 }}>
           <T v="title" color={C.white} style={{ fontSize: 22, lineHeight: 28 }}>Scan purchase bill</T>
-          <T v="small" color="#CDEBE3">Camera, gallery or PDF</T>
+          <T v="small" color="#CDEBE3">Camera or gallery</T>
         </View>
       </Pressable>
 
@@ -51,8 +51,7 @@ export default function Home() {
             b.status === 'submitted'
               ? undefined
               : () => {
-                  loadSample();
-                  router.push('/review');
+                  if (openDraft(b.id)) router.push('/review');
                 }
           }
         />

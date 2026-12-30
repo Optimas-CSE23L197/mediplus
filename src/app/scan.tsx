@@ -46,7 +46,7 @@ export default function Scan() {
   };
 
   const fromFiles = async () => {
-    const res = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], multiple: true });
+    const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true, multiple: true });
     if (res.canceled) return;
     addPages(res.assets.map((a) => ({ uri: a.uri, name: a.name, kind: a.mimeType === 'application/pdf' ? ('pdf' as const) : ('image' as const) })));
     router.replace('/preview');
@@ -94,8 +94,8 @@ export default function Scan() {
           <View style={s.shutterInner} />
         </Pressable>
         <View style={s.side}>
-          <IconButton icon="document-outline" label="Upload PDF or file" color={C.white} onPress={fromFiles} />
-          <T v="small" color={C.white}>PDF</T>
+          <IconButton icon="document-outline" label="Upload image file" color={C.white} onPress={fromFiles} />
+          <T v="small" color={C.white}>File</T>
         </View>
       </View>
 

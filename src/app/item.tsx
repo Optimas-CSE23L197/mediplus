@@ -19,11 +19,11 @@ export default function ItemEditor() {
   const { items, saveItem, removeItem } = usePurchase();
   const existing = items.find((i) => i.id === id);
   const [item, setItem] = useState<Item>(
-    existing ?? { id: nextId(), billName: 'New medicine', code: null, match: 'unmatched', pack: '', batch: '', expiry: '', qty: 0, free: 0, mrp: 0, rate: 0, discount: 0, gst: 12 },
+    existing ?? { id: nextId(), billName: 'New medicine', code: null, match: 'unmatched', pack: '', batch: '', expiry: '', qty: null, free: null, mrp: null, rate: null, discount: null, gst: null, hsn: '' },
   );
   // Numbers stay as typed text so decimals such as "12." are not lost mid-entry.
   const [text, setText] = useState(() =>
-    Object.fromEntries(numberFields.flat().map(([k]) => [k, item[k] ? String(item[k]) : ''])),
+    Object.fromEntries(numberFields.flat().map(([k]) => [k, item[k] === null ? '' : String(item[k])])),
   );
   const [picking, setPicking] = useState(false);
   const patch = (p: Partial<Item>) => setItem((i) => ({ ...i, ...p }));
@@ -65,6 +65,7 @@ export default function ItemEditor() {
         <Field label="Expiry (MM/YY)" value={item.expiry} onChangeText={(expiry) => patch({ expiry })} keyboardType="numbers-and-punctuation" maxLength={5} style={{ flex: 1 }} />
       </Row>
       <Field label="Pack size" value={item.pack} onChangeText={(pack) => patch({ pack })} />
+      <Field label="HSN code" value={item.hsn ?? ''} onChangeText={(hsn) => patch({ hsn })} />
       {numberFields.map((pair) => (
         <Row key={pair[0][0]} style={{ alignItems: 'flex-end' }}>
           {pair.map(([key, label]) => (
@@ -75,9 +76,10 @@ export default function ItemEditor() {
               keyboardType="decimal-pad"
               style={{ flex: 1 }}
               onChangeText={(v) => {
-                const clean = v.replace(/[^0-9.]/g, '');
+                if (!/^\d*\.?\d*$/.test(v)) return;
+                const clean = v;
                 setText((t) => ({ ...t, [key]: clean }));
-                patch({ [key]: Number(clean) || 0 });
+                patch({ [key]: clean === '' || clean === '.' ? null : Number(clean) });
               }}
             />
           ))}

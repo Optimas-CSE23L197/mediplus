@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Picker } from '@/components/picker';
@@ -26,7 +26,7 @@ function ItemRow({ item }: { item: Item }) {
         </Row>
         <T v="small" color={C.muted}>Batch {item.batch || 'missing'}, expiry {item.expiry || 'missing'}</T>
         <T v="small" color={C.muted}>
-          {item.qty} + {item.free} free at {money(item.rate)}, MRP {money(item.mrp)}
+          {item.qty ?? '—'} + {item.free ?? '—'} free at {money(item.rate)}, MRP {money(item.mrp)}
         </T>
         {issues.map((i) => (
           <T key={i.text} v="small" color={i.level === 'error' ? C.danger : C.warn} style={{ fontFamily: F.bold }}>
@@ -39,46 +39,28 @@ function ItemRow({ item }: { item: Item }) {
 }
 
 export default function Review() {
-  const { invoice, items, history, setInvoice, submit } = usePurchase();
+  const { invoice, items, history, setInvoice, saveDraft, draftId, isSample } = usePurchase();
   const [picking, setPicking] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [sending, setSending] = useState(false);
-  const locked = useRef(false); // blocks a second tap before the first re-render
-
-  const header = invoiceIssues(invoice, items, history);
+  const [printedText, setPrintedText] = useState(invoice.printedTotal === null ? '' : String(invoice.printedTotal));
+  const header = invoiceIssues(invoice, items, history, draftId);
+  const vendor = VENDORS.find(v => v.code === invoice.vendorCode);
+  if (vendor && invoice.gstin && vendor.detail !== invoice.gstin.trim().toUpperCase()) header.push({level:'warn', text:'Scanned GSTIN differs from the selected demo vendor; verify the supplier.'});
   const all = [...header, ...items.flatMap(itemIssues)];
-  const errors = all.filter((i) => i.level === 'error').length;
-  const warnings = all.length - errors;
+  const errors = all.filter(i => i.level === 'error').length;
+  const warnings = all.length-errors;
   const t = totals(items);
-
-  const send = () => {
-    if (locked.current) return;
-    locked.current = true;
-    setSending(true);
-    setTimeout(() => {
-      const bill = submit();
-      router.replace({ pathname: '/success', params: { id: bill.id } });
-    }, 1200);
+  const save = () => {
+    const bill=saveDraft();
+    if (bill) router.replace({ pathname:'/success', params:{id:bill.id} });
   };
 
   return (
     <Screen
       back
       title="Review purchase"
-      subtitle={errors ? `Fix ${errors} before submitting` : warnings ? `${warnings} to double-check` : 'Ready to submit'}
-      footer={
-        confirming ? (
-          <>
-            <T style={{ textAlign: 'center' }}>Submit {money(t.total)} to Mediplus?</T>
-            <Row>
-              <Button title="Keep editing" kind="secondary" style={{ flex: 1 }} disabled={sending} onPress={() => setConfirming(false)} />
-              <Button title="Submit purchase" style={{ flex: 1 }} loading={sending} onPress={send} />
-            </Row>
-          </>
-        ) : (
-          <Button title="Submit purchase" disabled={errors > 0} onPress={() => setConfirming(true)} />
-        )
-      }>
+      subtitle={errors ? `${errors} fields need correction` : warnings ? `${warnings} to double-check` : 'Ready for review'}
+      footer={<Button title={isSample ? 'Demo only' : 'Save draft (this session)'} disabled={isSample} onPress={save} />}>
+      <Notice tone="warn" text={isSample ? 'Sample data only. This is not your scanned invoice.' : 'Prototype: master data is demo data. No purchase is sent to Mediplus.'} />
       {header.map((i) => (
         <Notice key={i.text} tone={i.level === 'error' ? 'danger' : 'warn'} text={i.text} />
       ))}
@@ -95,6 +77,10 @@ export default function Review() {
           <Field label="Invoice number" value={invoice.number} onChangeText={(number) => setInvoice({ number })} style={{ flex: 1 }} />
           <Field label="Date" value={invoice.date} onChangeText={(date) => setInvoice({ date })} style={{ flex: 1 }} />
         </Row>
+        <Field label="Printed invoice total" value={printedText} keyboardType="decimal-pad" onChangeText={(v) => {
+          if (!/^\d*\.?\d*$/.test(v)) return;
+          setPrintedText(v); setInvoice({printedTotal: v === '' || v === '.' ? null : Number(v)});
+        }} />
       </Card>
 
       <Row style={{ justifyContent: 'space-between' }}>
@@ -108,12 +94,12 @@ export default function Review() {
       <View style={s.slip}>
         {[
           ['Gross amount', t.gross],
-          ['Discount', -t.discount],
+          ['Discount', t.discount === null ? null : -t.discount],
           ['GST', t.gst],
         ].map(([label, value]) => (
           <Row key={label} style={{ justifyContent: 'space-between' }}>
             <T color={C.muted}>{label}</T>
-            <T>{money(value as number)}</T>
+            <T>{money(value as number | null)}</T>
           </Row>
         ))}
         <View style={s.tear} />

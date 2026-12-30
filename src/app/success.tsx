@@ -15,7 +15,7 @@ export default function Success() {
       title=""
       footer={
         <>
-          <Button title="Scan another bill" icon="scan" onPress={() => { router.dismissAll(); router.push('/scan'); }} />
+          <Button title="Scan another bill" icon="scan" onPress={() => { usePurchase.getState().newBill(); router.dismissAll(); router.push('/scan'); }} />
           <Button title="Go to home" kind="secondary" onPress={() => router.dismissAll()} />
         </>
       }>
@@ -23,8 +23,8 @@ export default function Success() {
         <View style={{ width: 96, height: 96, borderRadius: R.pill, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="checkmark" size={52} color={C.primary} />
         </View>
-        <T v="title">Purchase submitted</T>
-        <T color={C.muted} style={{ textAlign: 'center' }}>Design preview: nothing was sent to the Mediplus server.</T>
+        <T v="title">Draft saved</T>
+        <T color={C.muted} style={{ textAlign: 'center' }}>Draft stored for this session only. Nothing was sent to Mediplus.</T>
       </View>
       {bill && <BillRow bill={bill} />}
     </Screen>

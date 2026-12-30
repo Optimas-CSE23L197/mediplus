@@ -1,15 +1,19 @@
-// The only file that knows which OCR engine is used. Swap the engine here.
+// The only file that knows which OCR engine is used. All recognition stays on the device.
 import type { Word } from './parse-bill';
 
 export async function recognize(uri: string): Promise<Word[]> {
   let ocr: typeof import('rn-mlkit-ocr');
   try {
-    // Loaded on demand: Expo Go does not contain this native module.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     ocr = require('rn-mlkit-ocr');
-    const result = await ocr.recognizeText(uri, 'latin');
-    return result.blocks.flatMap((b) => b.lines.flatMap((l) => l.elements.map((e) => ({ text: e.text, ...e.frame }))));
   } catch {
-    throw new Error('Could not run text recognition. It needs the installed Mediplus build, not Expo Go.');
+    throw new Error('The native OCR module is unavailable. Install a Mediplus development or release build, not Expo Go.');
+  }
+  try {
+    const result = await ocr.recognizeText(uri, 'latin');
+    return result.blocks.flatMap(b => b.lines.flatMap(l => l.elements.map(e => ({ text: e.text, ...e.frame }))));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error('Could not read this image on the device. ' + detail);
   }
 }

@@ -10,7 +10,7 @@ export default function Original() {
   const pages = usePurchase((s) => s.pages);
   return (
     <Screen title="Original bill" right={<IconButton icon="close" label="Close" onPress={() => router.back()} />}>
-      {pages.length === 0 && <T color={C.muted}>This sample draft has no attached images. Scan a new bill to see its pages here.</T>}
+      {pages.length === 0 && <T color={C.muted}>No bill images are attached to this draft.</T>}
       {pages.map((p, i) =>
         p.kind === 'pdf' ? (
           <Card key={p.id}>

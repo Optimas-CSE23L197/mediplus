@@ -11,7 +11,7 @@ import { usePurchase } from '@/store/purchase';
 const filters: (Status | 'all')[] = ['all', 'draft', 'submitted', 'failed'];
 
 export default function History() {
-  const { history, loadSample } = usePurchase();
+  const { history, openDraft } = usePurchase();
   const [filter, setFilter] = useState<Status | 'all'>('all');
   const [query, setQuery] = useState('');
 
@@ -42,8 +42,7 @@ export default function History() {
             b.status === 'submitted'
               ? undefined
               : () => {
-                  loadSample();
-                  router.push('/review');
+                  if (openDraft(b.id)) router.push('/review');
                 }
           }
         />
