@@ -42,6 +42,7 @@ export function itemIssues(i: Item): Issue[] {
   const error = (text:string) => out.push({level:'error',text});
   const general=i.category==='general';
   if (!i.billName.trim()) error('Product name is missing');
+  if (i.rateSource==='calculated') out.push({level:'warn',text:'Purchase rate calculated from printed figures; verify against the bill.'});
   if (!i.code) out.push({level:'warn',text:'Product master not matched (demo master only)'});
   if (!general && !i.batch.trim()) error('Batch number is missing');
   if (!general && !i.pack.trim()) out.push({level:'warn',text:'Pack size is missing'});

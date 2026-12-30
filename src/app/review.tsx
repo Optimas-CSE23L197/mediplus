@@ -30,7 +30,7 @@ function ItemRow({ item }: { item: Item }) {
         <T v="small" color={C.muted}>HSN: {item.hsn || '—'} · {item.category==='general'?'General item':'Medical / supply item'}</T>
         {item.category!=='general' && <T v="small" color={C.muted}>Batch: {item.batch || '—'} · Expiry: {item.expiry || '—'} · Pack: {item.pack || '—'}</T>}
         <T v="small" color={C.muted}>
-          {item.qty ?? '—'} {item.unit ?? ''} · Rate {money(item.rate)} · GST {item.gst===null?'—':item.gst+'%'}
+          {item.qty ?? '—'} {item.unit ?? ''} · Rate {money(item.rate)}{item.rateSource==='calculated'?' (calculated)':''} · GST {item.gst===null?'—':item.gst+'%'}
         </T>
         {item.category!=='general' && <T v="small" color={C.muted}>Free: {item.free ?? '—'} · MRP: {money(item.mrp)}</T>}
         <T v="small" color={C.muted}>Printed amount: {money(item.printedAmount ?? null)} · Discount: {item.discount===null?'—':item.discount+'%'}</T>

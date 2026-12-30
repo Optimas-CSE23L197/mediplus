@@ -107,7 +107,7 @@ function layoutScore(rows:Word[][]) {
     if(footer.test(line.trim())||/\b(?:CGST|SGST|IGST)\s+Output|\bround(?:ing)?\s*off|\bgrand\s*total/i.test(line))break;
     const c=splitColumns(row,header);
     const hasName=/[a-z]{2}/i.test(c.name??'');
-    const qty=quantity(c.qty).qty, rate=toNumber(c.rate), amount=toNumber(c.amount), incl=toNumber(c.rateInclusive);
+    const qty=quantity(c.qty).qty, rate=rateNumber(c.rate), amount=toNumber(c.amount), incl=rateNumber(c.rateInclusive);
     const hsn=(c.hsn??'').replace(/\s/g,'');
     const hasHSN=/^\d{4,8}$/.test(hsn);
     if(hasName && qty!==null && qty>0){
@@ -171,6 +171,8 @@ export function toNumber(s = ''): number | null {
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 }
+// A right-aligned rate can share an OCR element with the printed unit.
+const rateNumber=(value='')=>toNumber(value.replace(/\s*(?:nos?\.?|pcs?\.?|pkts?\.?|packs?|box(?:es)?|sets?|kg|ltr|mtr)\s*$/i,''));
 const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
 export function toExpiry(s = '') {
   const t = s.trim();
@@ -225,6 +227,7 @@ const gstCandidates=(lines:string[])=>{
   return [...new Set(out)];
 };
 export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[], rawPages:string[]=[]): {invoice:Invoice;items:Item[]} {
+  const recoverableRates=new Set<Item>();
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
   let printedTotal:number|null=null, printedSubtotal:number|null=null, roundOff:number|null=null;
   let firstInvoiceNumber='';
@@ -271,9 +274,18 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       if(pageIndex===0&&!header)headerRows.push(line);
       if(!inTable||!header)continue;
       const c=splitColumns(row,header);
-      const billName=(c.name??'').replace(/^\d{1,3}[.)]?\s+/,'').trim();
+      let billName=(c.name??'').replace(/^\d{1,3}[.)]?\s+/,'').trim();
+      // Remove a glued row number only when its OCR box starts in the serial
+      // column and the prefix matches the expected row number. Do not remove
+      // legitimate numeric product names (e.g. 3M, 5ml).
+      const serial=header.find(h=>h.col==='serial');
+      const glued=row.find(w=>w.text===billName.split(' ')[0]);
+      if(serial&&glued&&glued.x<=serial.right+glued.height*0.35){
+        const prefix=billName.match(/^(\d{1,3})(?=[A-Za-z]{2})/);
+        if(prefix&&Number(prefix[1])===tableRows+1)billName=billName.slice(prefix[1].length);
+      }
       const q=quantity(c.qty);
-      const rate=toNumber(c.rate), mrp=toNumber(c.mrp), printedAmount=toNumber(c.amount);
+      const rate=rateNumber(c.rate), mrp=toNumber(c.mrp), printedAmount=toNumber(c.amount);
       // Second line of laboratory product descriptions often contains its pack size.
       if(lastItem && q.qty===null && rate===null && mrp===null && printedAmount===null && !c.batch && !c.expiry) {
         const p=billName.match(/^pack(?:ing)?\s*[:.-]?\s+(.+)$/i);
@@ -299,8 +311,9 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       const item:Item={
         id:`ocr-${items.length+1}`,billName,...matchMaster(billName,medicines,c.pack??''),
         category:general?'general':'medicine',unit:q.unit||c.unit||'',pack:c.pack??'',hsn:/^\d{4,8}$/.test((c.hsn??'').replace(/\s/g,''))?(c.hsn??'').replace(/\s/g,''):c.hsn??'',batch:c.batch??'',expiry:toExpiry(c.expiry),
-        qty:q.qty,free:toNumber(c.free)??q.free,mrp,rate,taxInclusiveRate:toNumber(c.rateInclusive),discount,gst,printedAmount,
+        qty:q.qty,free:toNumber(c.free)??q.free,mrp,rate,rateSource:rate===null?undefined:'ocr',taxInclusiveRate:rateNumber(c.rateInclusive),discount,gst,printedAmount,
       };
+      if(general&&header.some(h=>h.col==='rateInclusive')&&(!c.discount?.trim()||toNumber(c.discount)===0))recoverableRates.add(item);
       items.push(item);lastItem=item;tableRows++;
     }
     if(!header||(!tableRows&&!sawFooter))warnings.push(`Page ${pageIndex+1}: no readable product table; check for missing items.`);
@@ -319,6 +332,22 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       if(printedSubtotal===null)printedSubtotal=base;
     }
   }
+  // A missing purchase rate may be calculated only when the printed tax-inclusive
+  // rate, quantity, tax percentage and reconciled printed taxable line agree.
+  // Never overwrite an actual OCR rate or invent a rate for a discounted row.
+  let derivedRates=0;
+  for(const i of recoverableRates){
+    if(i.rate!==null||i.qty===null||i.qty<=0||i.printedAmount==null||i.printedAmount<=0||
+      i.taxInclusiveRate==null||i.taxInclusiveRate<=0||i.gst===null||i.gst<0||i.gst>100)continue;
+    const candidate=rounded(i.taxInclusiveRate/(1+i.gst/100));
+    const fromAmount=rounded(i.printedAmount/i.qty);
+    // Each candidate must agree to one paise and exactly reproduce the
+    // printed taxable amount (within currency rounding).
+    if(candidate!==fromAmount||Math.abs(rounded(fromAmount*i.qty)-i.printedAmount)>0.000001||
+      Math.abs(rounded(fromAmount*(1+i.gst/100))-i.taxInclusiveRate)>0.010001)continue;
+    i.rate=fromAmount;i.rateSource='calculated';i.discount=0;derivedRates++;
+  }
+  if(derivedRates)warnings.push(`${derivedRates} purchase rate(s) calculated from quantity, printed taxable amount and tax-inclusive rate. Verify against the bill.`);
   if(items.some(i=>i.category==='general'))warnings.push('General purchase layout detected. Batch, expiry and MRP may not apply.');
   const headerText=headerRows.join('\n');
   const buyerStart=headerRows.findIndex(l=>/\b(?:party\s*:|billed\s+to|buyer\b|bill\s+to|ship\s+to)/i.test(l));
@@ -335,7 +364,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   const eligible=supplierGst.length===1&&rawSupplier.length<=1&&(!rawSupplier.length||rawSupplier[0]===supplierGst[0])?supplierGst:!supplierGst.length&&rawSupplier.length===1?rawSupplier:gstins.length===1?gstins:[];
   const gstMatches=vendors.filter(v=>eligible.includes(v.detail.trim().toUpperCase()));
   const gstin=eligible.length===1?eligible[0]:'';
-  const vendor=gstMatches.length===1?{code:gstMatches[0].code,match:'matched' as const}:gstins.length?{code:null,match:'ambiguous' as const}:exactVendor;
+  const vendor=gstMatches.length===1?{code:gstMatches[0].code,match:'matched' as const}:!gstin&&gstins.length>1?{code:null,match:'ambiguous' as const}:exactVendor;
   if(gstins.length>1&&!gstin)warnings.push('Multiple GSTINs found; confirm supplier GSTIN.');
   if(printedTotal===null){
     // Only explicit grand/net total labels are safe fallbacks in native text.

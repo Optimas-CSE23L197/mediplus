@@ -86,7 +86,7 @@ export default function ItemEditor() {
                 if (!/^\d*\.?\d*$/.test(v)) return;
                 const clean = v;
                 setText((t) => ({ ...t, [key]: clean }));
-                patch({ [key]: clean === '' || clean === '.' ? null : Number(clean) });
+                patch({ [key]: clean === '' || clean === '.' ? null : Number(clean), ...(key==='rate'?{rateSource:'manual' as const}:{}) });
               }}
             />
           ))}

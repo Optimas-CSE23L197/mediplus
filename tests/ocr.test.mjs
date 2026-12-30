@@ -143,3 +143,30 @@ test('raw invoice header fallback preserves supplier tax ID and split invoice nu
  assert.equal(r.invoice.number,'HW/100-26');
  assert.equal(r.invoice.gstin,'19ABCDE1234F1Z5');
 });
+test('recover missing exclusive rate only from independently consistent printed figures',()=>{
+ const page=hardware('HW-100',0).filter(w=>!(w.y===145&&w.x===598));
+ const r=parseBill([page],[],[]);
+ assert.equal(r.items[0].rate,100);
+ assert.equal(r.items[0].rateSource,'calculated');
+ assert.equal(r.items[0].discount,0);
+ assert.equal(r.invoice.vendorMatch,'unmatched');
+ assert.ok(itemIssues(r.items[0]).some(i=>i.text.includes('rate calculated')));
+ const wrong=page.map(w=>w.y===145&&w.x===510?{...w,text:'125.00'}:w);
+ assert.equal(parseBill([wrong],[],[]).items[0].rate,null);
+ const discounted=[...page,positioned('5',715,145,12)];
+ assert.equal(parseBill([discounted],[],[]).items[0].rate,null);
+ const unreadable=[...page,positioned('?',715,145,12)];
+ assert.equal(parseBill([unreadable],[],[]).items[0].rate,null);
+});
+test('numeric rate followed by a unit in one OCR element is read without calculation',()=>{
+ const page=hardware('HW-100',0).filter(w=>!(w.y===145&&w.x===660))
+  .map(w=>w.y===145&&w.x===598?{...w,text:'100.00 Nos.'}:w);
+ const r=parseBill([page],[],[]);
+ assert.equal(r.items[0].rate,100);
+ assert.equal(r.items[0].rateSource,'ocr');
+});
+test('strip glued row index only in serial-column geometry',()=>{
+ const page=hardware('HW-100',0).filter(w=>!(w.y===145&&w.x===12))
+  .map(w=>w.y===145&&w.x===35?{...w,text:'1CPVC',x:12,width:57}:w);
+ assert.equal(parseBill([page],[],[]).items[0].billName,'CPVC Pipe 20mm');
+});
