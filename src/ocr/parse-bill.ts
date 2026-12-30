@@ -4,6 +4,7 @@ import type { Invoice, Item, Master, Match } from '../data/mock';
 export type Word = { text: string; x: number; y: number; width: number; height: number };
 type Column = 'name' | 'pack' | 'hsn' | 'batch' | 'expiry' | 'qty' | 'free' | 'mrp' | 'rate' | 'rateInclusive' | 'unit' | 'discount' | 'gst' | 'cgst' | 'sgst' | 'igst' | 'amount' | 'serial' | 'other';
 type Header = { col: Column; left: number; right: number };
+type Cells = Partial<Record<Column,string>> & { repaired?: boolean };
 const HEADINGS: [Column, RegExp][] = [
   ['name', /^(product(?:name|description)?|producl|produc|prod|item(?:name|description)?|description(?:ofgoods)?|descriplion|particulars|medicine(?:name)?|drug(?:name)?)$/],
   ['pack', /^(pack|packing|packsize)$/],
@@ -18,7 +19,7 @@ const HEADINGS: [Column, RegExp][] = [
   ['gst', /^(gst|gstinc|gstpercentage|tax|gstpercent)$/],
   ['amount', /^(amount|amt|value|netamount|netamt|linetotal)$/],
   ['hsn', /^(hsn|hsncode|hsnsac|hsrn|h5n|sac)$/],
-  ['serial', /^(sn|sno|sl|slno|sr|srno|serialno|slnumber)$/],
+  ['serial', /^(sn|sno|snc|sl|slno|sr|srno|serialno|slnumber)$/],
   ['unit', /^(per|unit|uom)$/],
   ['other', /^(mfg|mfr|manufacture|manufacturer)$/],
 ];
@@ -40,15 +41,35 @@ export function toRows(words: Word[], slope = 0, drift = 0, pivotY = 0, pageHeig
   return rows.map(r => r.words.sort((a, b) => a.x - b.x));
 }
 const text = (row: Word[]) => row.map(w => w.text).join(' ');
-const heading = (s: string) => HEADINGS.find(([, re]) => re.test(s.toLowerCase().replace(/0/g,'o').replace(/[^a-z]/g, '')))?.[0];
+const normalizeHeading=(s:string)=>s.toLowerCase().replace(/0/g,'o').replace(/5/g,'s').replace(/[^a-z]/g,'');
+const heading = (s: string) => HEADINGS.find(([, re]) => re.test(normalizeHeading(s)))?.[0];
+// Grid lines and narrow heading cells sometimes cause ML Kit to join several
+// headings into one element, e.g. "MRPRateDis%GST%Amount".
+const fusedHeadings=['description','product','quantity','expiry','discount','amount','batch','pack','free','rate','hsn','mrp','gst','qty','exp','disc','dis','amt','ptr'];
+function splitFusedHeading(s:string):string[]{
+  const normalized=normalizeHeading(s);
+  const parts:string[]=[];let remaining=normalized;
+  while(remaining){
+    const match=fusedHeadings.find(h=>remaining.startsWith(h));
+    if(!match)return [];
+    parts.push(match);remaining=remaining.slice(match.length);
+  }
+  return parts.length>=2&&new Set(parts.map(heading)).size===parts.length?parts:[];
+}
 
 function headerWords(row:Word[]):Word[]{
   return row.flatMap(w=>{
-    const pieces=w.text.trim().split(/\s+/);
-    if(heading(w.text)||pieces.length<2||!pieces.every(p=>heading(p)||/^(?:%|no\.?)$/i.test(p)))return [w];
-    let offset=0;
-    return pieces.map(p=>{const start=w.text.indexOf(p,offset);offset=start+p.length;
-      return {...w,text:p,x:w.x+w.width*start/w.text.length,width:w.width*p.length/w.text.length};});
+    if(heading(w.text))return [w];
+    const pieces=w.text.trim().split(/[\s|]+/).filter(Boolean);
+    if(pieces.length>=2&&pieces.every(p=>heading(p)||/^(?:%|no\.?)$/i.test(p))){
+      let offset=0;
+      return pieces.map(p=>{const start=w.text.indexOf(p,offset);offset=start+p.length;
+        return {...w,text:p,x:w.x+w.width*start/w.text.length,width:w.width*p.length/w.text.length};});
+    }
+    const fused=splitFusedHeading(w.text);
+    if(!fused.length)return [w];
+    const length=fused.reduce((n,p)=>n+p.length,0);let offset=0;
+    return fused.map(p=>{const part={...w,text:p,x:w.x+w.width*offset/length,width:w.width*p.length/length};offset+=p.length;return part;});
   });
 }
 function findHeader(input: Word[]): Header[] | null {
@@ -81,7 +102,7 @@ function findHeader(input: Word[]): Header[] | null {
   return has('name')&&found.length>=4&&(has('qty')||(has('rate')&&has('amount')&&medicalAnchors>=3))?found:null;
 }
 function splitColumns(row: Word[], header: Header[]) {
-  const cells: Partial<Record<Column, string>> = {};
+  const cells: Cells = {};
   for (const w of row) {
     const center = w.x + w.width / 2;
     let i = 0;
@@ -95,7 +116,66 @@ function splitColumns(row: Word[], header: Header[]) {
     const col = header[i].col;
     cells[col] = cells[col] ? `${cells[col]} ${w.text}` : w.text;
   }
-  return cells;
+  return recoverMedicalCells(row,header,cells);
+}
+
+/** Repair merged adjacent cells from recognizable patterns and a corroborated
+ * numeric sequence. Never manufacture OCR text or infer arbitrary column order. */
+function recoverMedicalCells(row:Word[],header:Header[],cells:Cells){
+  const position=(col:Column)=>header.findIndex(h=>h.col===col);
+  if(position('batch')<0||position('expiry')<0||position('qty')<0||position('hsn')<0)return cells;
+  const c={...cells};
+  const source=text(row).replace(/[|¦]/g,' ').replace(/(\d)\s*\.\s*(?=\d)/g,'$1.').trim();
+  const hsnPack=source.match(/(?:^|\s)(\d{8})\s*(\d{1,4}\s*[x×]\s*\d{1,4}[a-z]{0,4})(?=\s|$)/i);
+  if(hsnPack&&(!c.hsn||!/^\d{4,8}$/.test(c.hsn.replace(/\s/g,''))||c.hsn.replace(/\s/g,'')===hsnPack[1])){
+    const pack=hsnPack[2].replace(/\s+/g,'');
+    if(c.hsn!==hsnPack[1]||!c.pack)c.repaired=true;
+    c.hsn=hsnPack[1];
+    if(!c.pack)c.pack=pack;
+  }
+  const expiry=(value:string)=>{
+    const clean=value.trim();
+    const normalized=toExpiry(clean);
+    if(/^(0[1-9]|1[0-2])\/\d{2}$/.test(normalized))return normalized;
+    const compact=clean.match(/^(0?[1-9]|1[0-2])(\d{2})$/);
+    return compact?compact[1].padStart(2,'0')+'/'+compact[2]:'';
+  };
+  const expHead=c.expiry?.trim().replace(/(\d)\s*\/\s*(?=\d)/g,'$1/').split(/\s+/)[0]??'';
+  const normalizedExpiry=expiry(expHead);
+  if(normalizedExpiry){if(c.expiry!==normalizedExpiry)c.repaired=true;c.expiry=normalizedExpiry;}
+  // The pattern is based on the observed HSN/quantity/batch/expiry header
+  // order, not the vendor. Require a pack anchor and a full numeric suffix.
+  if(!hsnPack||position('hsn')>position('qty')||position('qty')>position('batch')||position('batch')>position('expiry'))return c;
+  const financial:Column[]=['mrp','rate','discount','gst','amount'];
+  const observed=financial.map(col=>position(col)).filter(i=>i>=0);
+  if(observed.some((v,i)=>i>0&&v<=observed[i-1])||observed.some(i=>i<=position('expiry')))return c;
+  const suffix=source.slice((hsnPack.index??0)+hsnPack[0].length).trim();
+  const tokens=suffix.split(/\s+/);
+  // Accept either explicit free-quantity or a layout with no free column.
+  // Missing headers alone cannot justify choosing one ambiguous sequence.
+  const hasFree=tokens.length===9, noFree=tokens.length===8;
+  if(!hasFree&&!noFree)return c;
+  if(noFree&&position('free')>=0)return c;
+  const qty=toNumber(tokens[0]);const free=hasFree?toNumber(tokens[1]):null;
+  const batch=tokens[hasFree?2:1];const exp=expiry(tokens[hasFree?3:2]);
+  const values=tokens.slice(hasFree?4:3).map(toNumber);
+  const [mrp,rate,discount,gst,amount]=values;
+  if(qty===null||qty<=0||(hasFree&&(free===null||free<0))||!batch||!exp||
+    !/^[a-z0-9][a-z0-9./-]{1,24}$/i.test(batch)||values.some(n=>n===null)||
+    mrp!<=0||rate!<=0||rate!>mrp!||discount!<0||discount!>100||gst!<0||gst!>100||amount!<=0)return c;
+  const expected=rounded(qty*rate!*(1-discount!/100));
+  if(Math.abs(expected-amount!)>0.02)return c;
+  // Keep independently readable values when the pattern would contradict them.
+  const candidates:Partial<Record<Column,string>>={qty:tokens[0],batch,expiry:exp,mrp:String(mrp),rate:String(rate),discount:String(discount),gst:String(gst),amount:String(amount)};
+  if(hasFree)candidates.free=String(free);
+  if(c.qty&&quantity(c.qty).qty!==null&&quantity(c.qty).qty!==qty)return c;
+  if(c.batch&&/^[a-z0-9./-]+$/i.test(c.batch)&&c.batch.toUpperCase()!==batch.toUpperCase())return c;
+  if(normalizedExpiry&&normalizedExpiry!==exp)return c;
+  for(const col of [...financial,'free' as Column]){
+    const current=toNumber(c[col]),next=toNumber(candidates[col]);
+    if(current!==null&&next!==null&&current!==next)return c;
+  }
+  return {...c,...candidates,repaired:c.repaired||[...financial,'free' as Column].some(col=>candidates[col]!==undefined&&toNumber(c[col])===null)};
 }
 
 /** Merge only adjacent heading fragments, never product rows or an inclusive-tax subheading. */
@@ -349,7 +429,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       }
       if(q.qty===null&&rate===null&&mrp===null&&printedAmount===null&&!c.batch&&!c.expiry&&!c.hsn&&!/^\d+$/.test(c.serial??'')){
         // A secondary printed heading is not an item.
-        if(!/^(?:\(?incl\.?\s*of\s*tax\)?|no\.?|pack)$/i.test(billName))warnings.push(`Page ${pageIndex+1}: check wrapped or unreadable row: ${billName}`);
+        if(!heading(billName)&&! /^(?:\(?incl\.?\s*of\s*tax\)?|no\.?|pack)$/i.test(billName))warnings.push(`Page ${pageIndex+1}: check wrapped or unreadable row: ${billName}`);
         continue;
       }
       if(q.free!==null&&c.free&&toNumber(c.free)!==q.free)warnings.push(`Page ${pageIndex+1}: free quantity differs from the printed scheme.`);
@@ -363,6 +443,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
         category:general?'general':'medicine',unit:q.unit||c.unit||'',pack:c.pack??'',hsn:/^\d{4,8}$/.test((c.hsn??'').replace(/\s/g,''))?(c.hsn??'').replace(/\s/g,''):c.hsn??'',batch:c.batch??'',expiry:toExpiry(c.expiry),
         qty:q.qty,free:toNumber(c.free)??q.free,mrp,rate,rateSource:rate===null?undefined:'ocr',taxInclusiveRate:rateNumber(c.rateInclusive),discount,gst,printedAmount,
       };
+      if(c.repaired)warnings.push('Merged or shifted medical cells repaired using OCR text and row checks; verify fields against the bill.');
       if(general&&header.some(h=>h.col==='rateInclusive')&&(!c.discount?.trim()||toNumber(c.discount)===0))recoverableRates.add(item);
       items.push(item);lastItem=item;tableRows++;
     }

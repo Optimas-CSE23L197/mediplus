@@ -209,3 +209,54 @@ test('a partial CGST/SGST footer is not reported as total tax',()=>{
  assert.equal(r.items[0].gst,null);
  assert.ok(r.invoice.extractionWarnings.some(w=>w.includes('Incomplete or conflicting GST')));
 });
+test('recover medical row with fused HSN/pack and missing right-side headings',()=>{
+ const a=(text,x,y,width=42)=>positioned(text,x,y,width,0);
+ const page=[
+  a('Example Medical',250,10,150),a('Invoice No MED-500',30,30,170),
+  a('S.No.',12,65,24),a('Product',100,65,55),a('HSN',240,65,35),
+  a('Qty',370,65,28),a('Free',415,65,32),a('Batch',465,65,40),a('Exp',520,65,30),
+  a('1',12,90,8),a('Test Device',54,90,110),a('|901890991X25S',240,90,103),
+  a('100',370,90,24),a('0',420,90,8),a('B031',465,90,34),a('731',520,90,30),
+  a('25.00',570,90,42),a('10.50',630,90,42),a('0.00',685,90,30),a('5.0',735,90,22),a('1050.00',790,90,60),
+  a('Sub Total',650,170,70),a('1050.00',790,170,50),
+  a('Total GST',650,185,70),a('52.50',790,185,50),
+  a('Grand Total',650,200,80),a('1102.50',790,200,55),
+ ];
+ const r=parseBill([page],[],[]);
+ assert.equal(r.items.length,1,JSON.stringify(r));
+ const i=r.items[0];
+ assert.equal(i.hsn,'90189099');assert.equal(i.pack,'1X25S');assert.equal(i.expiry,'07/31');
+ assert.equal(i.qty,100);assert.equal(i.free,0);assert.equal(i.batch,'B031');
+ assert.equal(i.mrp,25);assert.equal(i.rate,10.5);assert.equal(i.discount,0);
+ assert.equal(i.gst,5);assert.equal(i.printedAmount,1050);
+ const wrong=page.map(w=>w.text==='1050.00'&&w.y===90?{...w,text:'777.00'}:w);
+ const bad=parseBill([wrong],[],[]).items[0];
+ assert.equal(bad.rate,null);assert.equal(bad.printedAmount,null);
+ const missing=page.filter(w=>!(w.y===90&&w.text==='10.50'));
+ assert.equal(parseBill([missing],[],[]).items[0].rate,null);
+});
+test('fused financial headings are segmented and recognized',()=>{
+ const a=(text,x,y,width=42)=>positioned(text,x,y,width);
+ const page=[
+  a('Product',40,20,60),a('HSN',200,20,32),a('Pack',270,20,35),a('Qty',340,20,28),a('Free',390,20,30),
+  a('Batch',440,20,40),a('Exp',490,20,30),a('MRPRateDis%GST%Amount',540,20,300),
+  a('Test Device',40,50,90),a('90189099',200,50,55),a('1X25S',270,50,42),a('10',340,50,16),
+  a('0',390,50,12),a('A123',440,50,36),a('7/31',490,50,36),a('25.00',540,50,36),
+  a('10.00',595,50,40),a('0',650,50,18),a('5',700,50,12),a('100.00',775,50,55),
+ ];
+ const r=parseBill([page],[],[]);
+ assert.equal(r.items.length,1,JSON.stringify(r));
+ assert.equal(r.items[0].rate,10);assert.equal(r.items[0].printedAmount,100);
+ assert.equal(r.items[0].mrp,25);assert.equal(r.items[0].gst,5);
+});
+test('local OCR retry adds missing fields without overwriting a known amount or identity',async()=>{
+ const {acceptOCRRetry,needsOCRRetry}=await import('../src/ocr/retry.ts');
+ const good=parseBill([hardware('HW-100',0)],[],[]);
+ const original={invoice:good.invoice,items:good.items.map(i=>({...i,rate:null,printedAmount:null}))};
+ assert.equal(needsOCRRetry(original),true);
+ assert.equal(acceptOCRRetry(original,good),true);
+ assert.equal(acceptOCRRetry(original,{...good,invoice:{...good.invoice,printedTotal:999}}),false);
+ assert.equal(acceptOCRRetry(original,{...good,invoice:{...good.invoice,number:'OTHER-1'}}),false);
+ assert.equal(acceptOCRRetry(original,{...good,items:good.items.map(i=>({...i,qty:999}))}),false);
+ assert.equal(acceptOCRRetry(good,good),false);
+});

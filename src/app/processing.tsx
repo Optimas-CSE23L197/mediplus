@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Image } from 'react-native';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import { Button, Card, Row, Screen, T } from '@/components/ui';
 import { C } from '@/constants/theme';
@@ -8,6 +9,7 @@ import type { Invoice } from '@/data/mock';
 import { parseBill, type Word } from '@/ocr/parse-bill';
 import { recognize } from '@/ocr/recognize';
 import { logOCR } from '@/ocr/debug';
+import { acceptOCRRetry, needsOCRRetry } from '@/ocr/retry';
 import { usePurchase } from '@/store/purchase';
 
 export default function Processing() {
@@ -47,7 +49,34 @@ export default function Processing() {
       if(cancelled)return;
       setStatus('Detecting table and invoice fields');
       try{
-        const result=parseBill(words,[],[],nativeText);
+        let result=parseBill(words,[],[],nativeText);
+        // One optional local retry for low-resolution single-page scans. Never
+        // merge unrelated page results or replace known financial fields.
+        if(pages.length===1&&pages[0].kind==='image'&&needsOCRRetry(result)){
+          try{
+            const dimensions=await new Promise<{width:number;height:number}>((resolve,reject)=>
+              Image.getSize(pages[0].uri,(width,height)=>resolve({width,height}),reject));
+            const longest=Math.max(dimensions.width,dimensions.height);
+            if(!cancelled&&longest>0&&longest<2000){
+              setStatus('Retrying small invoice text at higher resolution');
+              const scale=Math.min(2,2400/longest);
+              const rendered=await ImageManipulator.manipulate(pages[0].uri).resize({width:Math.round(dimensions.width*scale)}).renderAsync();
+              const saved=await rendered.saveAsync({compress:1,format:SaveFormat.PNG});
+              const retry=await recognize(saved.uri);
+              if(cancelled)return;
+              const alternative=parseBill([retry.words],[],[],[retry.text]);
+              if(acceptOCRRetry(result,alternative)){
+                result=alternative;words[0]=retry.words;nativeText[0]=retry.text;
+                raw[0]='--- Page 1 (higher-resolution retry) ---\n'+retry.text;
+                diagnostics[0]={page:1,characters:retry.text.length,words:retry.words.length,invalidFrames:retry.invalidFrames};
+                warnings.push('Higher-resolution local OCR retry selected; verify recovered fields against the bill.');
+              }
+            }
+          }catch{
+            // Keep the original extraction if the optional retry cannot run.
+          }
+        }
+        if(cancelled)return;
         const extractionWarnings=[...warnings,...(result.invoice.extractionWarnings??[])];
         if(!result.items.length)extractionWarnings.push('No product rows extracted. Use OCR debug to see raw text; retake the photo or enter rows manually.');
         const invoice={...result.invoice,scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...new Set(extractionWarnings)],ocrWords:__DEV__?words:undefined};
