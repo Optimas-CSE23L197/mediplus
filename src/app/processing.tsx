@@ -84,6 +84,8 @@ export default function Processing() {
         if(__DEV__){
           const fields={...result.invoice,layoutText:undefined,extractionWarnings:invoice.extractionWarnings};
           logOCR('MEDIPLUS OCR JSON',JSON.stringify({invoice:fields,items:result.items},null,2));
+          // Nothing extracted: the word positions are needed to find out why.
+          if(!result.items.length)words.forEach((page,i)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(i+1),JSON.stringify(page)));
         }
         setItems(result.items);
       }catch(e){
