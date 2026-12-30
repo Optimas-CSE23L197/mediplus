@@ -38,6 +38,7 @@ export type Item = {
   mrp: number | null;
   rate: number | null;
   rateSource?: 'ocr' | 'calculated' | 'manual';
+  qtyCalculated?: boolean;
   discount: number | null;
   gst: number | null;
 };

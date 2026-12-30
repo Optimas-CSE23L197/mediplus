@@ -277,3 +277,12 @@ test('row numbers glued to names are removed',()=>{
   const r=parseBill([[...tableHead,...names.flatMap((n,i)=>tableLine(130+i*30,n))]],[],[]);
   assert.deepEqual(r.items.map(i=>i.billName),['Cpvc Pipe','Cpvc Tee','Bolt Fastner','Teflon Tap']);
 });
+
+test('tilted photo: values are matched column by column',()=>{
+ const tilt=(text,x,y)=>positioned(text,x,y-x*0.05,Math.max(20,text.length*8));
+ const head=[['Product',40],['HSN',300],['Qty',400],['Rate',500],['Amount',620]].map(([t,x])=>tilt(t,x,200));
+ const lines=[['Alpha Tablet','30049099','2','130.00','260.00'],['Beta Syrup','30049011','4','55.00','220.00'],['Gamma Drops','30049012','5','12.00','60.00']];
+ const body=lines.flatMap((l,r)=>l.map((t,c)=>tilt(t,[40,300,400,500,620][c],230+r*26)));
+ const r=parseBill([[...head,...body]],[],[]);
+ assert.deepEqual(r.items.map(i=>[i.billName,i.qty,i.rate,i.printedAmount]),[['Alpha Tablet',2,130,260],['Beta Syrup',4,55,220],['Gamma Drops',5,12,60]]);
+});
