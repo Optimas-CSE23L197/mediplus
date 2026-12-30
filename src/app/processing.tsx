@@ -1,41 +1,79 @@
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 
-import { Button, Card, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Notice, Row, Screen, T } from '@/components/ui';
 import { C } from '@/constants/theme';
-
-const steps = ['Cleaning up the images', 'Reading bill details', 'Matching the vendor', 'Matching medicines', 'Checking the totals'];
+import { MEDICINES, VENDORS } from '@/data/mock';
+import { parseBill, type Word } from '@/ocr/parse-bill';
+import { recognize } from '@/ocr/recognize';
+import { usePurchase } from '@/store/purchase';
 
 export default function Processing() {
-  const [done, setDone] = useState(0);
+  const [status, setStatus] = useState('Reading page 1');
+  const [error, setError] = useState('');
 
-  // Simulated progress until the extraction service is connected.
   useEffect(() => {
-    const timer = setTimeout(
-      () => (done < steps.length ? setDone(done + 1) : router.replace('/match')),
-      done < steps.length ? 700 : 300,
-    );
-    return () => clearTimeout(timer);
-  }, [done]);
+    let cancelled = false;
+    (async () => {
+      const { pages, setInvoice, setItems, loadSample } = usePurchase.getState();
+      // Clear the previous bill so it can never appear as the result of this one.
+      loadSample();
+      try {
+        if (pages.some((p) => p.kind === 'pdf')) {
+          throw new Error('PDF files cannot be read on the phone yet. Add photos of the bill instead.');
+        }
+        const words: Word[][] = [];
+        for (let i = 0; i < pages.length; i++) {
+          if (cancelled) return;
+          setStatus(`Reading page ${i + 1} of ${pages.length}`);
+          words.push(await recognize(pages[i].uri));
+        }
+        const result = parseBill(words, VENDORS, MEDICINES);
+        if (cancelled) return;
+        if (!result.items.length) {
+          throw new Error('No medicine table was found. Retake the photo flat, in good light, with the column headings visible.');
+        }
+        setInvoice(result.invoice);
+        setItems(result.items);
+        router.replace('/match');
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Could not read the bill.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
-    <Screen title="Reading your bill" subtitle="This takes a few seconds" footer={<Button title="Cancel" kind="secondary" onPress={() => router.back()} />}>
-      <Card>
-        {steps.map((label, i) => (
-          <Row key={label} style={{ minHeight: 40 }}>
-            {i < done ? (
-              <Ionicons name="checkmark-circle" size={24} color={C.primary} />
-            ) : i === done ? (
-              <ActivityIndicator color={C.primary} />
-            ) : (
-              <Ionicons name="ellipse-outline" size={24} color={C.line} />
-            )}
-            <T color={i <= done ? C.ink : C.muted}>{label}</T>
+    <Screen
+      title={error ? 'Bill not read' : 'Reading your bill'}
+      subtitle="Text is recognised on this phone"
+      footer={
+        <>
+          {error ? (
+            <Button
+              title="Open sample bill instead"
+              onPress={() => {
+                usePurchase.getState().loadSample();
+                router.replace('/match');
+              }}
+            />
+          ) : null}
+          <Button title={error ? 'Back to pages' : 'Cancel'} kind="secondary" onPress={() => router.back()} />
+        </>
+      }>
+      {error ? (
+        <Notice tone="danger" text={error} />
+      ) : (
+        <Card>
+          <Row>
+            <ActivityIndicator color={C.primary} />
+            <T>{status}</T>
           </Row>
-        ))}
-      </Card>
+        </Card>
+      )}
     </Screen>
   );
 }

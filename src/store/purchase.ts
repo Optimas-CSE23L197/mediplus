@@ -18,6 +18,7 @@ type State = {
   removePage: (id: string) => void;
   loadSample: () => void;
   setInvoice: (patch: Partial<Invoice>) => void;
+  setItems: (items: Item[]) => void;
   saveItem: (item: Item) => void;
   removeItem: (id: string) => void;
   submit: () => Bill;
@@ -40,6 +41,7 @@ export const usePurchase = create<State>((set, get) => ({
   removePage: (id) => set((s) => ({ pages: s.pages.filter((p) => p.id !== id) })),
   loadSample: () => set({ invoice: { ...SAMPLE_INVOICE }, items: SAMPLE_ITEMS.map((i) => ({ ...i })) }),
   setInvoice: (patch) => set((s) => ({ invoice: { ...s.invoice, ...patch } })),
+  setItems: (items) => set({ items }),
   saveItem: (item) =>
     set((s) => ({
       items: s.items.some((i) => i.id === item.id)
@@ -123,6 +125,7 @@ export function invoiceIssues(invoice: Invoice, items: Item[], history: Bill[]):
     out.push({ level: 'error', text: 'This invoice number was already submitted' });
   if (items.length === 0) out.push({ level: 'error', text: 'Add at least one medicine' });
   const diff = round(totals(items).total - invoice.printedTotal);
-  if (Math.abs(diff) > 1) out.push({ level: 'warn', text: `Total differs from the printed bill by ${money(Math.abs(diff))}` });
+  if (!invoice.printedTotal) out.push({ level: 'warn', text: 'Printed total was not read. Compare it with the bill.' });
+  else if (Math.abs(diff) > 1) out.push({ level: 'warn', text: `Total differs from the printed bill by ${money(Math.abs(diff))}` });
   return out;
 }

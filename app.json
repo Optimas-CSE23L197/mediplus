@@ -51,6 +51,15 @@
           "photosPermission": "Mediplus needs your photos to upload purchase bills.",
           "microphonePermission": false
         }
+      ],
+      [
+        "rn-mlkit-ocr",
+        {
+          "ocrModels": [
+            "latin"
+          ],
+          "ocrUseBundled": true
+        }
       ]
     ],
     "experiments": {

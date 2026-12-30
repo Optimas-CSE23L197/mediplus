@@ -10,7 +10,7 @@ import { C, R, S } from '@/constants/theme';
 import { usePurchase } from '@/store/purchase';
 
 export default function Preview() {
-  const { pages, updatePage, removePage, loadSample } = usePurchase();
+  const { pages, updatePage, removePage } = usePurchase();
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,10 +41,7 @@ export default function Preview() {
           title="Read bill"
           icon="sparkles-outline"
           disabled={!pages.length}
-          onPress={() => {
-            loadSample();
-            router.push('/processing');
-          }}
+          onPress={() => router.push('/processing')}
         />
       }>
       <View style={s.stage}>
