@@ -121,3 +121,25 @@ test('continuation page containing only rounding and final total is not a produc
  assert.equal(r.items.length,1);assert.equal(r.invoice.roundOff,0.12);assert.equal(r.invoice.printedTotal,118.12);
  assert.ok(!r.invoice.extractionWarnings.some(x=>x.includes('Page 2: no readable')));
 });
+test('variable row slope and fragmented amount heading retain complete numeric rows',()=>{
+ const base=hardware('HW-100',0);
+ const body=base.filter(w=>w.y===145);
+ const page=[
+  ...base.filter(w=>w.y<145).map(w=>w.text==='Amount'?{...w,y:123}:w),
+  ...[0,1,2,3].flatMap(i=>body.map(w=>({...w,text:w.x===12?String(i+1):w.text,y:w.y+i*22}))),
+  ...base.filter(w=>w.y>145).map(w=>({...w,y:w.y+100})),
+ ].map(w=>({...w,y:w.y+(-0.045-0.00022*(w.y-110))*(w.x+w.width/2)+((Math.round(w.x)%3)-1)*0.5}));
+ const r=parseBill([page],vendors,medicines);
+ assert.equal(r.items.length,4,JSON.stringify(r.items));
+ for(const line of r.items){
+  assert.equal(line.billName,'CPVC Pipe 20mm');
+  assert.equal(line.qty,1);assert.equal(line.rate,100);assert.equal(line.printedAmount,100);
+ }
+});
+test('raw invoice header fallback preserves supplier tax ID and split invoice number',()=>{
+ const page=hardware('HW-100',0).filter(w=>w.y!==10&&w.y!==45&&w.y!==80);
+ const raw='Invoice No\nHW / 100-26\nExample Brothers\nGSTIN/UIN: 19 ABCDE 1234 F 1 Z 5\nParty: Example Buyer\nGSTIN: 19ZZZZZ9999Z1Z9\nGrand Total 118.00';
+ const r=parseBill([page],vendors,medicines,[raw]);
+ assert.equal(r.invoice.number,'HW/100-26');
+ assert.equal(r.invoice.gstin,'19ABCDE1234F1Z5');
+});

@@ -6,6 +6,7 @@ import { Picker } from '@/components/picker';
 import { Button, Card, Field, Notice, Row, Screen, T } from '@/components/ui';
 import { C, F, R, S } from '@/constants/theme';
 import { MEDICINES, VENDORS, type Item } from '@/data/mock';
+import { logOCR } from '@/ocr/debug';
 import { invoiceIssues, itemIssues, lineAmounts, money, totals, usePurchase } from '@/store/purchase';
 
 function ItemRow({ item }: { item: Item }) {
@@ -57,7 +58,7 @@ export default function Review() {
   const warnings = all.length-errors;
   const t = totals(items);
   const calculatedTotal=t.total===null?null:Math.round((t.total+(invoice.roundOff??0))*100)/100;
-  const {scannedText,layoutText,ocrPages,...invoiceFields}=invoice;
+  const {scannedText,layoutText,ocrPages,ocrWords,...invoiceFields}=invoice;
   const save = () => {
     const bill=saveDraft();
     if (bill) router.replace({ pathname:'/success', params:{id:bill.id} });
@@ -79,7 +80,11 @@ export default function Review() {
           <Button title="JSON" kind={debug==='json'?'primary':'secondary'} style={{flex:1}} onPress={()=>setDebug(debug==='json'?'none':'json')}/>
         </Row>
         {debug!=='none'&&<T selectable v="small">{debug==='text'?(scannedText||'No raw text received.'):debug==='layout'?(layoutText||'No positioned text received.'):JSON.stringify({invoice:invoiceFields,items},null,2)}</T>}
-        <T v="small" color={C.muted}>Debug data stays on the device. It may contain personal or financial details.</T>
+        {__DEV__ && !!ocrWords && <Button title="Print OCR coordinates to terminal" kind="secondary" onPress={()=>{
+          ocrWords.forEach((page,index)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(index+1),JSON.stringify(page,null,2)));
+          logOCR('MEDIPLUS OCR RAW',scannedText??'');
+        }}/>}
+        <T v="small" color={C.muted}>Debug data stays on the device. Development logs may contain invoice details; redact sensitive details before sharing.</T>
       </Card>}
       {header.map((i,index) => (
         <Notice key={index} tone={i.level === 'error' ? 'danger' : 'warn'} text={i.text} />

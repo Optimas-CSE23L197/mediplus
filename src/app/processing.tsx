@@ -7,6 +7,7 @@ import { C } from '@/constants/theme';
 import type { Invoice } from '@/data/mock';
 import { parseBill, type Word } from '@/ocr/parse-bill';
 import { recognize } from '@/ocr/recognize';
+import { logOCR } from '@/ocr/debug';
 import { usePurchase } from '@/store/purchase';
 
 export default function Processing() {
@@ -18,6 +19,7 @@ export default function Processing() {
       clearExtraction();
       const words:Word[][]=[];
       const raw:string[]=[];
+      const nativeText:string[]=[];
       const diagnostics:NonNullable<Invoice['ocrPages']>=[];
       const warnings:string[]=[];
       for(let i=0;i<pages.length;i++){
@@ -28,6 +30,7 @@ export default function Processing() {
           const r=await recognize(pages[i].uri);
           if(cancelled)return;
           words.push(r.words);
+          nativeText.push(r.text);
           raw.push(`--- Page ${i+1} ---\n${r.text||'(No text recognized)'}`);
           diagnostics.push({page:i+1,characters:r.text.length,words:r.words.length,invalidFrames:r.invalidFrames});
           if(!r.text.trim())warnings.push(`Page ${i+1}: the OCR engine returned no text. Retake the photo in good light.`);
@@ -35,6 +38,7 @@ export default function Processing() {
         }catch(e){
           const error=e instanceof Error?e.message:'Unknown OCR error';
           words.push([]);
+          nativeText.push('');
           raw.push(`--- Page ${i+1} ---\n(OCR failed: ${error})`);
           diagnostics.push({page:i+1,characters:0,words:0,invalidFrames:0,error});
           warnings.push(`Page ${i+1}: ${error}`);
@@ -43,13 +47,20 @@ export default function Processing() {
       if(cancelled)return;
       setStatus('Detecting table and invoice fields');
       try{
-        const result=parseBill(words,[],[]);
+        const result=parseBill(words,[],[],nativeText);
         const extractionWarnings=[...warnings,...(result.invoice.extractionWarnings??[])];
         if(!result.items.length)extractionWarnings.push('No product rows extracted. Use OCR debug to see raw text; retake the photo or enter rows manually.');
-        setInvoice({...result.invoice,scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...new Set(extractionWarnings)]});
+        const invoice={...result.invoice,scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...new Set(extractionWarnings)],ocrWords:__DEV__?words:undefined};
+        setInvoice(invoice);
+        if(__DEV__){
+          const fields={...result.invoice,layoutText:undefined,extractionWarnings:invoice.extractionWarnings};
+          logOCR('MEDIPLUS OCR JSON',JSON.stringify({invoice:fields,items:result.items},null,2));
+        }
         setItems(result.items);
       }catch(e){
-        setInvoice({scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...warnings,'Text was captured but invoice parsing failed: '+(e instanceof Error?e.message:'Unknown error')]});
+        const extractionWarnings=[...warnings,'Text was captured but invoice parsing failed: '+(e instanceof Error?e.message:'Unknown error')];
+        setInvoice({scannedText:raw.join('\n\n'),ocrPages:diagnostics,ocrWords:__DEV__?words:undefined,extractionWarnings});
+        if(__DEV__)logOCR('MEDIPLUS OCR JSON',JSON.stringify({invoice:{extractionWarnings},items:[]},null,2));
       }
       // Preview the recognized data first, without requiring mock master matches.
       if(!cancelled)router.replace('/review');

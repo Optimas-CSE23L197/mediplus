@@ -55,6 +55,7 @@ export type Invoice = {
   printedSubtotal?: number | null;
   scannedText?: string;
   layoutText?: string;
+  ocrWords?: {text:string;x:number;y:number;width:number;height:number}[][];
   ocrPages?: { page:number; characters:number; words:number; invalidFrames:number; error?:string }[];
 };
 

@@ -24,14 +24,14 @@ const HEADINGS: [Column, RegExp][] = [
 ];
 
 const centerY = (w: Word) => w.y + w.height / 2;
-export function toRows(words: Word[], slope = 0): Word[][] {
+export function toRows(words: Word[], slope = 0, drift = 0, pivotY = 0, pageHeight = 1): Word[][] {
   const rows: { y: number; height: number; words: Word[] }[] = [];
   const valid = words.filter(w => w.text.trim() && [w.x,w.y,w.width,w.height].every(Number.isFinite) && w.width > 0 && w.height > 0);
-  const yAt = (w:Word) => centerY(w) - slope * (w.x + w.width/2);
+  const yAt = (w:Word) => centerY(w) - (slope + drift*(centerY(w)-pivotY)/Math.max(1,pageHeight)) * (w.x + w.width/2);
   for (const w of [...valid].sort((a, b) => yAt(a) - yAt(b))) {
     const y = yAt(w);
     const row = rows[rows.length - 1];
-    if (row && Math.abs(y - row.y) <= Math.min(w.height, row.height) * 0.66) {
+    if (row && Math.abs(y - row.y) <= Math.min(w.height, row.height) * 0.78) {
       row.words.push(w);
       row.y = row.words.reduce((s, x) => s + yAt(x), 0) / row.words.length;
       row.height = row.words.reduce((s, x) => s + x.height, 0) / row.words.length;
@@ -40,7 +40,7 @@ export function toRows(words: Word[], slope = 0): Word[][] {
   return rows.map(r => r.words.sort((a, b) => a.x - b.x));
 }
 const text = (row: Word[]) => row.map(w => w.text).join(' ');
-const heading = (s: string) => HEADINGS.find(([, re]) => re.test(s.toLowerCase().replace(/[^a-z]/g, '')))?.[0];
+const heading = (s: string) => HEADINGS.find(([, re]) => re.test(s.toLowerCase().replace(/0/g,'o').replace(/[^a-z]/g, '')))?.[0];
 
 function findHeader(row: Word[]): Header[] | null {
   const found: Header[] = [];
@@ -78,25 +78,83 @@ function splitColumns(row: Word[], header: Header[]) {
   return cells;
 }
 
-/** Detect the table's printed baseline from header words; no cloud image processing. */
+/** Merge only adjacent heading fragments, never product rows or an inclusive-tax subheading. */
+function joinHeaderFragments(rows:Word[][]):Word[][] {
+  const result:Word[][]=[];
+  const headerish=(row:Word[])=>row.length>0&&
+    row.some(w=>heading(w.text)!==undefined)&&row.every(w=>heading(w.text)!==undefined||/^(?:of|goods|no\.?|%|name|code|number|\(?incl\.?(?:\s+of\s+tax)?\)?|tax\)?)$/i.test(w.text.trim()));
+  for(let i=0;i<rows.length;i++){
+    const current=rows[i],next=rows[i+1];
+    if(next&&headerish(current)&&headerish(next)){
+      const combined=[...current,...next].filter(w=>!/^\(?incl\.?\s+of\s+tax\)?$/i.test(w.text.trim())).sort((a,b)=>a.x-b.x);
+      const merged=findHeader(combined),a=findHeader(current),b=findHeader(next);
+      if(merged&&merged.length>Math.max(a?.length??0,b?.length??0)){
+        result.push(combined);i++;continue;
+      }
+    }
+    result.push(current);
+  }
+  return result;
+}
+/** Score complete, internally-consistent item rows; header alignment alone does not fix perspective distortion. */
+function layoutScore(rows:Word[][]) {
+  let header:Header[]|null=null, headerCount=0, score=0, validRows=0, started=false;
+  for(const row of rows) {
+    const found=findHeader(row);
+    if(found && !started){header=found;headerCount=found.length;continue;}
+    if(!header)continue;
+    const line=text(row);
+    if(footer.test(line.trim())||/\b(?:CGST|SGST|IGST)\s+Output|\bround(?:ing)?\s*off|\bgrand\s*total/i.test(line))break;
+    const c=splitColumns(row,header);
+    const hasName=/[a-z]{2}/i.test(c.name??'');
+    const qty=quantity(c.qty).qty, rate=toNumber(c.rate), amount=toNumber(c.amount), incl=toNumber(c.rateInclusive);
+    const hsn=(c.hsn??'').replace(/\s/g,'');
+    const hasHSN=/^\d{4,8}$/.test(hsn);
+    if(hasName && qty!==null && qty>0){
+      started=true;validRows++;
+      score+=8+(hasHSN?3:0)+(rate!==null?5:0)+(amount!==null?6:0)+(incl!==null?2:0);
+      if(rate!==null&&amount!==null){
+        const discounted=qty*rate*(1-(toNumber(c.discount)??0)/100);
+        const tolerance=Math.max(0.04,Math.abs(discounted)*0.002);
+        if(Math.abs(discounted-amount)<=tolerance)score+=10;
+        else score-=4;
+      }
+    }else if(qty!==null||rate!==null||amount!==null||hasHSN){score-=5;}
+  }
+  return {score:headerCount*14+score,headerCount,validRows};
+}
 export function deskewRows(words:Word[]):Word[][] {
+  if(!words.length)return [];
   const nameWords=words.filter(w=>heading(w.text)==='name');
   const qtyWords=words.filter(w=>heading(w.text)==='qty');
   const candidates=new Set<number>([0]);
-  for(const n of nameWords) for(const q of qtyWords) {
+  for(const n of nameWords)for(const q of qtyWords){
     const dx=q.x+q.width/2-n.x-n.width/2;
-    if(dx<Math.max(n.height,q.height)*3) continue;
+    if(dx<Math.max(n.height,q.height)*3)continue;
     const slope=(centerY(q)-centerY(n))/dx;
-    if(Math.abs(slope)<=0.16) candidates.add(Math.round(slope*1000)/1000);
+    if(Math.abs(slope)<=0.16)candidates.add(Math.round(slope*1000)/1000);
   }
-  // Some OCR boxes are offset by a few pixels. Search near the estimated skew.
-  for(const v of [...candidates]) for(const offset of [-0.012,-0.006,0.006,0.012]) candidates.add(v+offset);
-  let best=toRows(words), bestScore=-1;
-  for(const slope of candidates) {
-    const rows=toRows(words,slope);
-    const headers=rows.map(findHeader).filter((h):h is Header[]=>h!==null);
-    const score=Math.max(0,...headers.map(h=>h.length))*100-Math.abs(slope)*5;
-    if(score>bestScore){bestScore=score;best=rows;}
+  const pageHeight=Math.max(1,...words.map(w=>w.y+w.height))-Math.min(0,...words.map(w=>w.y));
+  const pivotY=nameWords[0]?centerY(nameWords[0]):pageHeight*0.3;
+  // Test the recognized header slope and nearby perspective gradients. Rank by
+  // complete data rows, not merely the number of recognized headings.
+  const offsets=[-0.024,-0.012,-0.006,0,0.006,0.012,0.024];
+  const slopes=new Set<number>();
+  for(const v of [...candidates].slice(0,16))for(const o of offsets)slopes.add(Math.round((v+o)*1000)/1000);
+  let best=toRows(words), bestScore=-Infinity;
+  const initial=[...slopes].map(slope=>{
+    const rows=joinHeaderFragments(toRows(words,slope,0,pivotY,pageHeight));
+    const quality=layoutScore(rows);
+    return {slope,rows,quality,score:quality.score-Math.abs(slope)*0.1};
+  }).sort((a,b)=>b.score-a.score);
+  for(const candidate of initial.slice(0,5)){
+    if(candidate.score>bestScore){bestScore=candidate.score;best=candidate.rows;}
+    for(const drift of [-0.12,-0.08,-0.04,-0.02,0,0.02,0.04,0.08,0.12]){
+      const rows=joinHeaderFragments(toRows(words,candidate.slope,drift,pivotY,pageHeight));
+      const quality=layoutScore(rows);
+      const score=quality.score-Math.abs(candidate.slope)*0.1-Math.abs(drift)*0.1;
+      if(score>bestScore){bestScore=score;best=rows;}
+    }
   }
   return best;
 }
@@ -108,7 +166,7 @@ function quantity(s=''):{qty:number|null;free:number|null;unit:string}{
 const lastMoney=(line:string)=>toNumber(line.match(/-?\d[\d,]*(?:\.\d+)?\s*$/)?.[0]);
 /** Strict numeric parsing: a blank/garbled cell is not the same thing as a printed zero. */
 export function toNumber(s = ''): number | null {
-  const t = s.trim().replace(/^(?:₹|Rs\.?|INR)\s*/i, '').replace(/\s*%$/, '').replace(/,/g, '');
+  const t = s.trim().replace(/^(?:₹|Rs\.?|INR)\s*/i, '').replace(/\s*%$/, '').replace(/,/g, '').replace(/\s*\.\s*/g,'.');
   if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(t)) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
@@ -152,11 +210,25 @@ const normDate=(raw:string)=>{
   const month=/^\d+$/.test(m[2])?Number(m[2]):MONTHS.indexOf(m[2].toLowerCase())+1;
   return month>=1&&month<=12?`${m[1].padStart(2,'0')}/${String(month).padStart(2,'0')}/${m[3].length===2?'20'+m[3]:m[3]}`:'';
 };
-const invoiceNumber=(s:string)=>s.match(/\b(?:invoice|inv|bill)[ \t]*(?:no\.?|number|#)[ \t.:#-]*([A-Z0-9/.-]*\d[A-Z0-9/.-]*)/i)?.[1]??'';
-export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[]): {invoice:Invoice;items:Item[]} {
+const invoiceNumber=(s:string)=>{
+  const m=s.match(/\b(?:invoice|inv|bill)[ \t]*(?:no\s*\.?|number|#)[ \t.:#-]*(?:\r?\n[ \t]*)?([A-Z0-9]+(?:[ \t]*[/.-][ \t]*[A-Z0-9]+)*)/i);
+  const candidate=m?.[1]?.replace(/\s+/g,'')??'';
+  return /\d/.test(candidate)?candidate:'';
+};
+const gstCandidates=(lines:string[])=>{
+  const out:string[]=[];
+  for(const line of lines){
+    // Strip spaces only within a full valid GSTIN, leaving other OCR data untouched.
+    const re=/(?<![A-Z0-9])(?:\d[ \t]*){2}(?:[A-Z][ \t]*){5}(?:\d[ \t]*){4}[A-Z][ \t]*[A-Z0-9][ \t]*Z[ \t]*[A-Z0-9](?![A-Z0-9])/g;
+    for(const m of line.toUpperCase().matchAll(re))out.push(m[0].replace(/\s/g,''));
+  }
+  return [...new Set(out)];
+};
+export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[], rawPages:string[]=[]): {invoice:Invoice;items:Item[]} {
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
   let printedTotal:number|null=null, printedSubtotal:number|null=null, roundOff:number|null=null;
   let firstInvoiceNumber='';
+  const acceptedRaw:string[]=[];
   const taxes = new Map<string,{rate:number|null;amount:number|null}>();
   for (const [pageIndex,words] of pages.entries()) {
     let header:Header[]|null=null, inTable=false, sawFooter=false;
@@ -164,12 +236,13 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
     const rows=deskewRows(words);
     const firstHeader=rows.findIndex(row=>findHeader(row)!==null);
     const beforeTable=rows.slice(0,firstHeader<0?rows.length:firstHeader).map(text).join('\n');
-    const thisNumber=invoiceNumber(beforeTable);
+    const thisNumber=invoiceNumber(beforeTable)||invoiceNumber(rawPages[pageIndex]??'');
     if(thisNumber && firstInvoiceNumber && thisNumber.toUpperCase()!==firstInvoiceNumber.toUpperCase()){
       warnings.push(`Page ${pageIndex+1}: a different invoice number was detected. This page was excluded; scan it separately.`);
       continue;
     }
     if(thisNumber&&!firstInvoiceNumber)firstInvoiceNumber=thisNumber;
+    acceptedRaw.push(rawPages[pageIndex]??'');
     let tableRows=0;
     for(const row of rows) {
       const line=text(row).trim(); allRows.push(line);
@@ -212,7 +285,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
         if(q.qty!==null||rate!==null||mrp!==null) warnings.push(`Page ${pageIndex+1}: numeric row without readable product name.`);
         continue;
       }
-      if(q.qty===null&&rate===null&&mrp===null&&printedAmount===null&&!c.batch&&!c.expiry){
+      if(q.qty===null&&rate===null&&mrp===null&&printedAmount===null&&!c.batch&&!c.expiry&&!c.hsn&&!/^\d+$/.test(c.serial??'')){
         // A secondary printed heading is not an item.
         if(!/^(?:\(?incl\.?\s*of\s*tax\)?|no\.?|pack)$/i.test(billName))warnings.push(`Page ${pageIndex+1}: check wrapped or unreadable row: ${billName}`);
         continue;
@@ -225,7 +298,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       const discount=toNumber(c.discount) ?? (general&&q.qty!==null&&rate!==null&&printedAmount!==null&&Math.abs(rounded(q.qty*rate)-printedAmount)<=0.02?0:null);
       const item:Item={
         id:`ocr-${items.length+1}`,billName,...matchMaster(billName,medicines,c.pack??''),
-        category:general?'general':'medicine',unit:q.unit||c.unit||'',pack:c.pack??'',hsn:c.hsn??'',batch:c.batch??'',expiry:toExpiry(c.expiry),
+        category:general?'general':'medicine',unit:q.unit||c.unit||'',pack:c.pack??'',hsn:/^\d{4,8}$/.test((c.hsn??'').replace(/\s/g,''))?(c.hsn??'').replace(/\s/g,''):c.hsn??'',batch:c.batch??'',expiry:toExpiry(c.expiry),
         qty:q.qty,free:toNumber(c.free)??q.free,mrp,rate,taxInclusiveRate:toNumber(c.rateInclusive),discount,gst,printedAmount,
       };
       items.push(item);lastItem=item;tableRows++;
@@ -250,20 +323,29 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   const headerText=headerRows.join('\n');
   const buyerStart=headerRows.findIndex(l=>/\b(?:party\s*:|billed\s+to|buyer\b|bill\s+to|ship\s+to)/i.test(l));
   const supplierRows=buyerStart>=0?headerRows.slice(0,buyerStart):headerRows;
-  const gstPattern=/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/g;
-  const supplierGst=[...new Set(supplierRows.join('\n').toUpperCase().match(gstPattern)??[])];
-  const gstins=[...new Set(headerText.toUpperCase().match(gstPattern)??[])];
+  const rawLines=(rawPages[0]??'').split(/\r?\n/);
+  const rawBuyer=rawLines.findIndex(l=>/\b(?:party\s*:|billed\s+to|buyer\b|bill\s+to|ship\s+to)/i.test(l));
+  const supplierGst=gstCandidates(supplierRows);
+  const rawSupplier=rawBuyer>=0?gstCandidates(rawLines.slice(0,rawBuyer)):[];
+  const gstins=[...new Set([...gstCandidates(headerRows),...gstCandidates(rawLines)])];
   // Prefer a company-like line; ignore jurisdiction, invoice labels, dates and address metadata.
   const isName=(l:string)=>/[a-z]{3}/i.test(l)&&!/(?:jurisdiction|original for|tax invoice|gst invoice|invoice details|invoice no|ref\.?\s*no|^date|^gst|^phone|^e-mail|^udyam|^irn|^ack|^state|^pan)/i.test(l);
   const vendorOnBill=supplierRows.find(l=>isName(l)&&/\b(?:brothers|drugs|surgicals|pharma|medical|medico|distributors|agencies|traders|enterprises|regd|pvt|ltd)\b/i.test(l))??supplierRows.find(isName)??'';
   const exactVendor=matchMaster(vendorOnBill,vendors);
-  const eligible=supplierGst.length===1? supplierGst:gstins.length===1?gstins:[];
+  const eligible=supplierGst.length===1&&rawSupplier.length<=1&&(!rawSupplier.length||rawSupplier[0]===supplierGst[0])?supplierGst:!supplierGst.length&&rawSupplier.length===1?rawSupplier:gstins.length===1?gstins:[];
   const gstMatches=vendors.filter(v=>eligible.includes(v.detail.trim().toUpperCase()));
   const gstin=eligible.length===1?eligible[0]:'';
   const vendor=gstMatches.length===1?{code:gstMatches[0].code,match:'matched' as const}:gstins.length?{code:null,match:'ambiguous' as const}:exactVendor;
   if(gstins.length>1&&!gstin)warnings.push('Multiple GSTINs found; confirm supplier GSTIN.');
-  const number=invoiceNumber(headerText)||firstInvoiceNumber;
-  const dateRows=headerRows.filter(l=>!/^\s*(?:ack|due|order|challan|ref)\b/i.test(l));
+  if(printedTotal===null){
+    // Only explicit grand/net total labels are safe fallbacks in native text.
+    for(const page of acceptedRaw){
+      const m=page.match(/(?:grand\s*total|net\s*(?:amount|payable))\s*(?:\(Rs\.\))?\s*[:₹]?\s*(-?\d[\d,]*(?:\.\d+)?)/i);
+      if(m){const n=toNumber(m[1]);if(n!==null)printedTotal=n;}
+    }
+  }
+  const number=invoiceNumber(headerText)||firstInvoiceNumber||invoiceNumber(rawPages[0]??'');
+  const dateRows=[...headerRows,...rawLines].filter(l=>!/^\s*(?:ack|due|order|challan|ref)\b/i.test(l));
   const dateLine=dateRows.find(l=>/\b(?:invoice|inv|bill)\b.*\b(?:date|dated|dt)\b/i.test(l)&&normDate(l.slice(l.search(/\b(?:date|dated|dt)\b/i)))) ??
     dateRows.find(l=>/\b(?:dated|invoice date|date)\s*[:.-]?\s*\d/i.test(l));
   const date=dateLine?normDate(dateLine.slice(Math.max(0,dateLine.search(/\b(?:date|dated|dt)\b/i)))):'';
