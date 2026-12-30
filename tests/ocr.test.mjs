@@ -286,3 +286,13 @@ test('tilted photo: values are matched column by column',()=>{
  const r=parseBill([[...head,...body]],[],[]);
  assert.deepEqual(r.items.map(i=>[i.billName,i.qty,i.rate,i.printedAmount]),[['Alpha Tablet',2,130,260],['Beta Syrup',4,55,220],['Gamma Drops',5,12,60]]);
 });
+
+test('missing line amount is filled only when the bill total reconciles',()=>{
+ const tilt=(text,x,y)=>positioned(text,x,y-x*0.05,Math.max(20,text.length*8));
+ const head=[['Product',40],['HSN',300],['Qty',400],['Rate',500],['Amount',620]].map(([t,x])=>tilt(t,x,200));
+ const lines=[['Alpha Tablet','30049099','2','100.00','200.00'],['Beta Syrup','30049011','4','50.00',null],['Gamma Drops','30049012','5','20.00','100.00']];
+ const body=lines.flatMap((l,r)=>l.map((t,c)=>t&&tilt(t,[40,300,400,500,620][c],230+r*26)).filter(Boolean));
+ const foot=total=>[tilt('Total GST 25.00',40,400),tilt(`Grand Total ${total}`,40,430)];
+ assert.equal(parseBill([[...head,...body,...foot('525.00')]],[],[]).items[1].printedAmount,200);
+ assert.equal(parseBill([[...head,...body,...foot('900.00')]],[],[]).items[1].printedAmount,null);
+});

@@ -367,6 +367,30 @@ function stripRowMarks(items:Item[]){
   for(const i of items)i.billName=i.billName.replace(rowMark,'');
 }
 
+// A row number or table border read into the name ("L3Cpvc..."): drop it only when
+// the rest starts with a word that several other names on this bill also start with.
+function stripSharedPrefixMarks(items:Item[]){
+  const stem=(name:string)=>name.match(/^[A-Z][a-z]{3}/)?.[0];
+  for(const item of items){
+    const rest=item.billName.match(/^(?:[A-Za-z]?\d{1,2}|[A-Za-z])(?=[A-Z][a-z]{3})(.*)$/)?.[1];
+    if(rest&&stem(rest)&&items.filter(o=>o!==item&&stem(o.billName)===stem(rest)).length>=2)item.billName=rest;
+  }
+}
+// Fill gaps only when the completed lines add up to the printed grand total.
+function completeFromTotals(items:Item[],total:number|null,tax:number|null,roundOff:number|null){
+  if(total===null||tax===null||!items.length)return null;
+  const lines=items.map(i=>i.printedAmount??(i.qty&&i.rate!==null?rounded(i.qty*i.rate*(1-(i.discount??0)/100)):null));
+  if(lines.some(v=>v===null))return null;
+  const sum=rounded(lines.reduce<number>((a,v)=>a+v!,0));
+  if(Math.abs(sum+tax+(roundOff??0)-total)>(roundOff===null?1:0.05))return null;
+  let filled=false;
+  items.forEach((item,n)=>{
+    if(item.printedAmount==null){item.printedAmount=lines[n];filled=true;}
+    if(item.rate===null&&item.qty&&!item.discount){item.rate=rounded(lines[n]!/item.qty);item.rateSource='calculated';filled=true;}
+  });
+  return {sum,filled};
+}
+
 // ---- Column alignment for tilted photos ---------------------------------------
 // On a photo held at an angle a value can sit a whole row above its name, but the
 // top-to-bottom order inside one column is still right. Match by that order and
@@ -489,7 +513,8 @@ export function columnItems(words:Word[],medicines:Master[]):Item[]{
     let gst=toNumber(gsts[n]);
     if(gst!==null&&!TYPICAL_GST.includes(gst))gst=TYPICAL_GST.includes(gst/10)?gst/10:null;
     const packLine=packLines.find(p=>p.y>anchor.y-h*0.5&&p.y<anchor.y+Math.max(pitch,h*2));
-    const pack=packs[n]??packLine?.text.replace(/^pack(?:ing)?\s*[:.-]?\s*/i,'')??'';
+    // A digit 1 before PC/PCS is often read as a capital I or l.
+    const pack=(packs[n]??packLine?.text.replace(/^pack(?:ing)?\s*[:.-]?\s*/i,'')??'').replace(/^[Il|](?=PCS?\b)/,'1');
     const item:Item={id:`col-${n}`,billName,...matchMaster(billName,medicines,pack),category:general?'general':'medicine',
       unit:quantityCell.unit,pack,hsn:code,batch:batches[n]??'',expiry:columnExpiry(exps[n]),
       qty,free:toNumber(frees[n])??quantityCell.free,mrp:toNumber(mrps[n]),rate,
@@ -499,6 +524,7 @@ export function columnItems(words:Word[],medicines:Master[]):Item[]{
     return [item];
   });
   stripRowMarks(result);
+  stripSharedPrefixMarks(result);
   return result;
 }
 // Month/year whose slash was dropped or read as a digit is left blank unless plausible.
@@ -687,6 +713,13 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
     i.rate=fromAmount;i.rateSource='calculated';i.discount=0;derivedRates++;
   }
   if(derivedRates)warnings.push(`${derivedRates} purchase rate(s) calculated from quantity, printed taxable amount and tax-inclusive rate. Verify against the bill.`);
+  // Only for tilted photos, where cells go missing; level photos keep the stricter rules above.
+  const tilted=pages.some(page=>Math.abs(findHeaderLine(page)?.slope??0)>=0.01);
+  const completed=tilted?completeFromTotals(items,printedTotal,printedTax,roundOff):null;
+  if(completed){
+    printedSubtotal??=completed.sum;
+    if(completed.filled)warnings.push('Some amounts or rates were not read and were calculated; the lines add up to the printed total. Verify them.');
+  }
   if(items.some(i=>i.category==='general'))warnings.push('General purchase layout detected. Batch, expiry and MRP may not apply.');
   const headerText=headerRows.join('\n');
   // Separate labels glued to the number, e.g. "GSTNO18..." or "...1ZCPAN:".
