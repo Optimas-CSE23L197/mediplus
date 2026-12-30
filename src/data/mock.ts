@@ -29,6 +29,9 @@ export type Item = {
   batch: string;
   expiry: string; // MM/YY
   hsn?: string;
+  unit?: string;
+  category?: 'medicine' | 'general';
+  taxInclusiveRate?: number | null;
   printedAmount?: number | null;
   qty: number | null;
   free: number | null;
@@ -47,6 +50,12 @@ export type Invoice = {
   date: string; // DD/MM/YYYY
   printedTotal: number | null;
   extractionWarnings?: string[];
+  roundOff?: number | null;
+  printedTax?: number | null;
+  printedSubtotal?: number | null;
+  scannedText?: string;
+  layoutText?: string;
+  ocrPages?: { page:number; characters:number; words:number; invalidFrames:number; error?:string }[];
 };
 
 export const SAMPLE_INVOICE: Invoice = {

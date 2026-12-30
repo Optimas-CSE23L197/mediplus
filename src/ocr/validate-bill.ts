@@ -40,16 +40,19 @@ export function isInvoiceDate(value:string) {
 export function itemIssues(i: Item): Issue[] {
   const out: Issue[] = [];
   const error = (text:string) => out.push({level:'error',text});
-  if (!i.code) error(i.match==='ambiguous'?'Choose the right medicine':'Medicine not found');
-  if (!i.batch.trim()) error('Batch number is missing');
-  if (!i.pack.trim()) error('Pack size is missing');
+  const general=i.category==='general';
+  if (!i.billName.trim()) error('Product name is missing');
+  if (!i.code) out.push({level:'warn',text:'Product master not matched (demo master only)'});
+  if (!general && !i.batch.trim()) error('Batch number is missing');
+  if (!general && !i.pack.trim()) out.push({level:'warn',text:'Pack size is missing'});
   const left=monthsLeft(i.expiry);
-  if (left===null) error('Enter expiry as MM/YY');
-  else if (left<0) error('Expired');
-  else if (left<=3) out.push({level:'warn',text:`Expires in ${left} months`});
+  if (left===null && !general) out.push({level:'warn',text:'Expiry not read; confirm if applicable'});
+  else if (left!==null && left<0) error('Expired');
+  else if (left!==null && left<=3) out.push({level:'warn',text:`Expires in ${left} months`});
   const fields: [number|null,string,number,number][] = [
-    [i.qty,'Quantity',0,Infinity],[i.free,'Free quantity',0,Infinity],
-    [i.mrp,'MRP',0,Infinity],[i.rate,'Purchase rate',0,Infinity],
+    [i.qty,'Quantity',0,Infinity],[i.rate,'Purchase rate',0,Infinity],
+    ...(!general || i.free!==null?[[i.free,'Free quantity',0,Infinity] as [number|null,string,number,number]]:[]),
+    ...(!general || i.mrp!==null?[[i.mrp,'MRP',0,Infinity] as [number|null,string,number,number]]:[]),
     [i.discount,'Discount %',0,100],[i.gst,'GST %',0,100]
   ];
   for (const [n,label,min,max] of fields) {
@@ -60,8 +63,10 @@ export function itemIssues(i: Item): Issue[] {
   if (valid(i.rate) && i.rate<=0) error('Rate must be above 0');
   if (valid(i.mrp) && i.mrp<=0) error('MRP must be above 0');
   if (valid(i.rate) && valid(i.mrp) && i.rate>i.mrp) error('Rate is higher than MRP');
-  const line=lineAmounts(i).total;
-  if (valid(line) && valid(i.printedAmount ?? null) && Math.abs(line-i.printedAmount!)>1)
+  const computed=lineAmounts(i);
+  const line=computed.total;
+  const taxable=computed.gross!==null && computed.discount!==null ? round(computed.gross-computed.discount) : null;
+  if (valid(line) && valid(i.printedAmount ?? null) && Math.abs(line-i.printedAmount!)>1 && (taxable===null || Math.abs(taxable-i.printedAmount!)>1))
     out.push({level:'warn',text:'Calculated line total differs from the printed amount; check whether the printed amount is before tax.'});
   return out;
 }
@@ -69,14 +74,15 @@ const normalized = (v:string) => v.trim().toUpperCase();
 export function invoiceIssues(invoice:Invoice, items:Item[], history:Bill[], editingId?:string|null):Issue[] {
   const out: Issue[]=[];
   const error=(text:string)=>out.push({level:'error',text});
-  if (!invoice.vendorCode) error('Choose the vendor');
+  if (!invoice.vendorCode) out.push({level:'warn',text:'Vendor master not matched (demo master only)'});
   if (!invoice.number.trim()) error('Invoice number is missing');
   if (!isInvoiceDate(invoice.date)) error('Enter a valid date as DD/MM/YYYY');
   if (invoice.gstin.trim() && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(normalized(invoice.gstin))) error('GSTIN format is invalid');
   if (history.some(b=>b.id!==editingId && b.status==='submitted' && b.vendorCode===invoice.vendorCode && normalized(b.number)===normalized(invoice.number)))
     error('This vendor invoice was already submitted');
-  if (!items.length) error('Add at least one medicine');
-  const total = totals(items).total;
+  if (!items.length) error('Add at least one product');
+  const calculated = totals(items).total;
+  const total = calculated===null?null:round(calculated+(invoice.roundOff??0));
   if (!valid(invoice.printedTotal) || invoice.printedTotal < 0) error('Enter the printed invoice total from the bill');
   else if (total !== null && Math.abs(round(total-invoice.printedTotal))>1)
     out.push({level:'warn',text:`Total differs from the printed bill by ${money(Math.abs(round(total-invoice.printedTotal)))}; verify tax, discount and round-off.`});

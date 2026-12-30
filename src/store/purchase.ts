@@ -57,7 +57,7 @@ export const usePurchase=create<State>((set,get)=>({
     if (isSample) return null;
     const id=draftId??nextId();
     const bill:Bill={id,vendorCode:invoice.vendorCode??undefined,vendor:VENDORS.find(v=>v.code===invoice.vendorCode)?.name??(invoice.vendorOnBill||'Unknown vendor'),
-      number:invoice.number||'No invoice number',date:invoice.date||'Unknown date',amount:totals(items).total,status:'draft'};
+      number:invoice.number||'No invoice number',date:invoice.date||'Unknown date',amount:invoice.printedTotal??totals(items).total,status:'draft'};
     set({draftId:id,history:[bill,...history.filter(b=>b.id!==id)],drafts:{...drafts,[id]:{
       invoice:{...invoice},items:items.map(i=>({...i})),pages:pages.map(p=>({...p})),
     }}});

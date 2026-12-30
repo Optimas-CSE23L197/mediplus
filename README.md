@@ -1,6 +1,6 @@
 # Mediplus
 
-Mobile app for entering medicine purchase bills: scan, extract, match, review, submit.
+Mobile app for reading general and medical purchase bills: scan, extract and preview.
 
 This branch is a **prototype**. Master data is sample data (`src/data/mock.ts`) and it does not call the
 Mediplus APIs. Drafts and history are kept in memory only; the review screen saves a session draft, not an ERP purchase. Sample invoices are kept separate from scans.
@@ -36,7 +36,9 @@ npx eas-cli@latest build -p android --profile preview
 
 Only image files are selectable for now. PDF, persistent offline storage, real login, master lists and purchase submission APIs are not implemented.
 
-The parser uses OCR positions and common table headings. Unreadable numbers remain blank; ambiguous product matches require manual selection. Review every page and compare totals against the source invoice. Free quantity, discounts and tax percentages must be explicitly confirmed. Vendor layouts and ERP calculation rules still need real invoice testing.
+After scanning, the extracted-bill preview shows the scanned supplier, invoice number/date, printed grand total and product rows without requiring master matches. Open **Local OCR diagnostics** and select **Raw text** (verbatim native OCR), **Layout text** (positioned text), or **JSON** (parsed/editable fields). Separate pages of different invoices are excluded when their invoice numbers differ.
+
+The parser estimates table skew from positioned header words, recognizes common table headings and two-rate columns, handles quantities with units, wrapped pack descriptions and footer totals/round-off. Unreadable numbers remain blank; general products do not require medical-specific fields. Inferred tax or discount values still need user verification. Vendor layouts and ERP calculation rules need real invoice testing; no claims of universal invoice accuracy. Debug data remains in memory and is neither uploaded nor logged. CSV/PDF parsing and ERP API integration are not part of this preview milestone.
 
 ## Parser and validation regression tests
 

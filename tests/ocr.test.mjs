@@ -57,3 +57,67 @@ test('duplicate checking scopes by vendor, not invoice number alone',()=>{
  assert.ok(!invoiceIssues(r.invoice,r.items,[{...base,vendorCode:'V2'}]).some(i=>i.text.includes('already submitted')));
  assert.ok(invoiceIssues(r.invoice,r.items,[{...base,vendorCode:'V1'}]).some(i=>i.text.includes('already submitted')));
 });
+
+// Synthetic layouts model the visual structure of the supplied bills without storing real invoice images or identifiers.
+const positioned=(text,x,y,width=42,slope=0)=>({text,x,y:y+slope*(x+width/2),width,height:10});
+const hardware=(number='HW-100',slope=-0.045)=>{
+ const a=(text,x,y,width=42)=>positioned(text,x,y,width,slope);
+ return [
+  a('Invoice',10,10,45),a('No',60,10,15),a(number,82,10,75),
+  a('Dated',600,10,42),a('19-Dec-26',650,10,80),
+  a('Example Brothers',250,30,140),a('GSTIN',220,45),a('19ABCDE1234F1Z5',265,45,110),
+  a('Party:',220,65),a('Example Buyer',265,65,120),
+  a('GSTIN',220,80),a('19ZZZZZ9999Z1Z9',265,80,110),
+  a('Sl',12,110,13),a('Description',135,110,70),a('of',211,110,12),a('Goods',227,110,37),
+  a('HSN/SAC',330,110,60),a('Quantity',410,110,58),
+  a('Rate',520,110,28),a('Rate',606,110,28),a('per',660,110,22),a('Disc.%',700,110,40),a('Amount',790,110,54),
+  a('(Incl. of Tax)',499,123,72),
+  a('1',12,145,8),a('CPVC',35,145,34),a('Pipe',72,145,27),a('20mm',103,145,39),
+  a('39172390',330,145,62),a('1',424,145,8),a('Nos.',435,145,27),
+  a('118.00',510,145,42),a('100.00',598,145,46),a('Nos.',660,145,27),a('100.00',787,145,53),
+  a('CGST',240,170,36),a('Output@9%',280,170,80),a('9',610,170,8),a('%',621,170,8),a('9.00',807,170,33),
+  a('SGST',240,183,36),a('Output@9%',280,183,80),a('9',610,183,8),a('%',621,183,8),a('9.00',807,183,33),
+  a('Rounding Off',280,197,80),a('0.00',807,197,33),
+  a('Total',300,212,33),a('1 Nos.',420,212,45),a('₹',775,212,10),a('118.00',787,212,53),
+ ];
+};
+test('slanted general invoice with HSN/SAC, units, two rate columns and printed tax footer',()=>{
+ const r=parseBill([hardware()],vendors,medicines);
+ assert.equal(r.items.length,1,JSON.stringify(r));
+ const i=r.items[0];
+ assert.equal(i.billName,'CPVC Pipe 20mm');assert.equal(i.category,'general');
+ assert.equal(i.hsn,'39172390');assert.equal(i.qty,1);assert.equal(i.unit,'Nos.');
+ assert.equal(i.rate,100);assert.equal(i.taxInclusiveRate,118);
+ assert.equal(i.printedAmount,100);assert.equal(i.gst,18);assert.equal(i.discount,0);
+ assert.equal(r.invoice.number,'HW-100');assert.equal(r.invoice.date,'19/12/2026');assert.equal(r.invoice.printedTotal,118);
+ assert.equal(r.invoice.gstin,'19ABCDE1234F1Z5');assert.equal(r.invoice.printedTax,18);
+ assert.ok(!itemIssues(i).some(x=>x.text.includes('Batch number is missing')));
+});
+test('different invoice number in another image is excluded instead of merged',()=>{
+ const r=parseBill([hardware('HW-100',0),hardware('HW-200',0)],vendors,medicines);
+ assert.equal(r.items.length,1);assert.ok(r.invoice.extractionWarnings.some(x=>x.includes('different invoice number')));
+});
+test('medical bill with separate PACK continuation line and printed pre-tax amount',()=>{
+ const a=(text,x,y,width=45)=>positioned(text,x,y,width);
+ const page=[
+  a('Example Drugs',80,10,100),a('Inv No MED-001',10,25,110),a('Date 10/12/26',420,25,100),
+  a('Sr',10,55,14),a('Product',100,55,55),a('HSN',260,55,30),a('MFG',320,55,30),
+  a('QTY',385,55,25),a('Batch',440,55,36),a('EXP',510,55,30),a('MRP',570,55,30),a('Rate',630,55,30),a('GST%',690,55,33),a('Amount',770,55,50),
+  a('1',10,75,8),a('LAB TEST KIT',34,75,85),a('30051090',250,75,55),a('EXAMPLE',315,75,50),a('2',390,75,8),
+  a('AB123',433,75,42),a('01/30',506,75,36),a('375.00',564,75,50),a('130.00',623,75,46),a('5.0',695,75,22),a('260.00',763,75,53),
+  a('PACK',34,86,34),a('200',72,86,20),a('NOS',96,86,26),a('Grand Total:',650,180,90),a('273.00',763,180,53),
+ ];
+ const r=parseBill([page],vendors,medicines);
+ assert.equal(r.items.length,1,JSON.stringify(r));
+ const i=r.items[0];assert.equal(i.billName,'LAB TEST KIT');assert.equal(i.pack,'200 NOS');assert.equal(i.batch,'AB123');
+ assert.equal(i.qty,2);assert.equal(i.rate,130);assert.equal(i.mrp,375);assert.equal(i.gst,5);assert.equal(i.printedAmount,260);
+ assert.equal(r.invoice.printedTotal,273);assert.equal(r.invoice.date,'10/12/2026');
+});
+test('continuation page containing only rounding and final total is not a product row',()=>{
+ const a=(text,x,y,width=45)=>positioned(text,x,y,width);
+ const page=[a('Invoice No HW-100',10,10,150),a('Description',120,55,70),a('HSN/SAC',330,55,60),a('Quantity',410,55,58),a('Rate',606,55,28),a('Amount',790,55,54),
+ a('Rounding Off',240,85,90),a('0.12',790,85,40),a('Total',300,110,35),a('1 Nos.',420,110),a('₹',775,110,10),a('118.12',790,110,50)];
+ const r=parseBill([hardware('HW-100',0),page],vendors,medicines);
+ assert.equal(r.items.length,1);assert.equal(r.invoice.roundOff,0.12);assert.equal(r.invoice.printedTotal,118.12);
+ assert.ok(!r.invoice.extractionWarnings.some(x=>x.includes('Page 2: no readable')));
+});

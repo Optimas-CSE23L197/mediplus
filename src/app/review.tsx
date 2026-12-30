@@ -11,7 +11,8 @@ import { invoiceIssues, itemIssues, lineAmounts, money, totals, usePurchase } fr
 function ItemRow({ item }: { item: Item }) {
   const issues = itemIssues(item);
   const color = issues.some((i) => i.level === 'error') ? C.danger : issues.length ? C.warn : C.primary;
-  const name = MEDICINES.find((m) => m.code === item.code)?.name ?? item.billName;
+  const name = item.billName || 'Unreadable product';
+  const mapped=MEDICINES.find(m=>m.code===item.code)?.name;
   return (
     <Pressable
       accessibilityRole="button"
@@ -22,12 +23,17 @@ function ItemRow({ item }: { item: Item }) {
       <View style={{ flex: 1, padding: S.md, gap: 2 }}>
         <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <T v="heading" style={{ flex: 1 }}>{name}</T>
-          <T v="heading">{money(lineAmounts(item).total)}</T>
+          <T v="heading">{money(item.printedAmount ?? lineAmounts(item).total)}</T>
         </Row>
-        <T v="small" color={C.muted}>Batch {item.batch || 'missing'}, expiry {item.expiry || 'missing'}</T>
+        {mapped && <T v="small" color={C.muted}>Matched: {mapped}</T>}
+        <T v="small" color={C.muted}>HSN: {item.hsn || '—'} · {item.category==='general'?'General item':'Medical / supply item'}</T>
+        {item.category!=='general' && <T v="small" color={C.muted}>Batch: {item.batch || '—'} · Expiry: {item.expiry || '—'} · Pack: {item.pack || '—'}</T>}
         <T v="small" color={C.muted}>
-          {item.qty ?? '—'} + {item.free ?? '—'} free at {money(item.rate)}, MRP {money(item.mrp)}
+          {item.qty ?? '—'} {item.unit ?? ''} · Rate {money(item.rate)} · GST {item.gst===null?'—':item.gst+'%'}
         </T>
+        {item.category!=='general' && <T v="small" color={C.muted}>Free: {item.free ?? '—'} · MRP: {money(item.mrp)}</T>}
+        <T v="small" color={C.muted}>Printed amount: {money(item.printedAmount ?? null)} · Discount: {item.discount===null?'—':item.discount+'%'}</T>
+        {item.taxInclusiveRate!=null && <T v="small" color={C.muted}>Printed tax-inclusive rate: {money(item.taxInclusiveRate)}</T>}
         {issues.map((i) => (
           <T key={i.text} v="small" color={i.level === 'error' ? C.danger : C.warn} style={{ fontFamily: F.bold }}>
             {i.text}
@@ -41,6 +47,7 @@ function ItemRow({ item }: { item: Item }) {
 export default function Review() {
   const { invoice, items, history, setInvoice, saveDraft, draftId, isSample } = usePurchase();
   const [picking, setPicking] = useState(false);
+  const [debug,setDebug]=useState<'none'|'text'|'layout'|'json'>('none');
   const [printedText, setPrintedText] = useState(invoice.printedTotal === null ? '' : String(invoice.printedTotal));
   const header = invoiceIssues(invoice, items, history, draftId);
   const vendor = VENDORS.find(v => v.code === invoice.vendorCode);
@@ -49,6 +56,8 @@ export default function Review() {
   const errors = all.filter(i => i.level === 'error').length;
   const warnings = all.length-errors;
   const t = totals(items);
+  const calculatedTotal=t.total===null?null:Math.round((t.total+(invoice.roundOff??0))*100)/100;
+  const {scannedText,layoutText,ocrPages,...invoiceFields}=invoice;
   const save = () => {
     const bill=saveDraft();
     if (bill) router.replace({ pathname:'/success', params:{id:bill.id} });
@@ -57,21 +66,33 @@ export default function Review() {
   return (
     <Screen
       back
-      title="Review purchase"
-      subtitle={errors ? `${errors} fields need correction` : warnings ? `${warnings} to double-check` : 'Ready for review'}
+      title="Extracted bill preview"
+      subtitle={`${items.length} product rows · ${errors} missing or invalid fields · ${warnings} warnings`}
       footer={<Button title={isSample ? 'Demo only' : 'Save draft (this session)'} disabled={isSample} onPress={save} />}>
-      <Notice tone="warn" text={isSample ? 'Sample data only. This is not your scanned invoice.' : 'Prototype: master data is demo data. No purchase is sent to Mediplus.'} />
-      {header.map((i) => (
-        <Notice key={i.text} tone={i.level === 'error' ? 'danger' : 'warn'} text={i.text} />
+      <Notice tone="warn" text={isSample ? 'Sample data only. This is not your scanned invoice.' : 'Scanned fields are shown before matching. No data is sent to Mediplus.'} />
+      {ocrPages && <Card>
+        <T v="heading">Local OCR diagnostics</T>
+        {ocrPages.map(p=><T key={p.page} v="small" color={p.error||!p.characters?C.danger:C.muted}>Page {p.page}: {p.characters} characters · {p.words} positioned words{p.invalidFrames?` · ${p.invalidFrames} invalid frames`:''}{p.error?` · ${p.error}`:''}</T>)}
+        <Row>
+          <Button title="Raw text" kind={debug==='text'?'primary':'secondary'} style={{flex:1}} onPress={()=>setDebug(debug==='text'?'none':'text')}/>
+          <Button title="Layout text" kind={debug==='layout'?'primary':'secondary'} style={{flex:1}} onPress={()=>setDebug(debug==='layout'?'none':'layout')}/>
+          <Button title="JSON" kind={debug==='json'?'primary':'secondary'} style={{flex:1}} onPress={()=>setDebug(debug==='json'?'none':'json')}/>
+        </Row>
+        {debug!=='none'&&<T selectable v="small">{debug==='text'?(scannedText||'No raw text received.'):debug==='layout'?(layoutText||'No positioned text received.'):JSON.stringify({invoice:invoiceFields,items},null,2)}</T>}
+        <T v="small" color={C.muted}>Debug data stays on the device. It may contain personal or financial details.</T>
+      </Card>}
+      {header.map((i,index) => (
+        <Notice key={index} tone={i.level === 'error' ? 'danger' : 'warn'} text={i.text} />
       ))}
 
       <Button title="View original bill" kind="secondary" icon="image-outline" onPress={() => router.push('/original')} />
 
       <Card>
         <Pressable accessibilityRole="button" onPress={() => setPicking(true)} style={{ minHeight: 44 }}>
-          <T v="small" color={C.muted}>Vendor (tap to change)</T>
-          <T v="heading">{VENDORS.find((v) => v.code === invoice.vendorCode)?.name ?? invoice.vendorOnBill}</T>
+          <T v="small" color={C.muted}>Demo vendor master (optional)</T>
+          <T v="heading">{VENDORS.find((v) => v.code === invoice.vendorCode)?.name ?? 'Not matched'}</T>
         </Pressable>
+        <Field label="Supplier name on bill" value={invoice.vendorOnBill} onChangeText={(vendorOnBill)=>setInvoice({vendorOnBill})} />
         <Field label="GSTIN" value={invoice.gstin} onChangeText={(gstin) => setInvoice({ gstin })} autoCapitalize="characters" />
         <Row style={{ alignItems: 'flex-end' }}>
           <Field label="Invoice number" value={invoice.number} onChangeText={(number) => setInvoice({ number })} style={{ flex: 1 }} />
@@ -84,8 +105,8 @@ export default function Review() {
       </Card>
 
       <Row style={{ justifyContent: 'space-between' }}>
-        <T v="heading">Medicines ({items.length})</T>
-        <Button title="Add medicine" kind="secondary" icon="add" onPress={() => router.push('/item')} />
+        <T v="heading">Products ({items.length})</T>
+        <Button title="Add product" kind="secondary" icon="add" onPress={() => router.push('/item')} />
       </Row>
       {items.map((i) => (
         <ItemRow key={i.id} item={i} />
@@ -93,7 +114,10 @@ export default function Review() {
 
       <View style={s.slip}>
         {[
-          ['Gross amount', t.gross],
+          ['Printed subtotal', invoice.printedSubtotal ?? null],
+          ['Printed tax', invoice.printedTax ?? null],
+          ['Printed round-off', invoice.roundOff ?? null],
+          ['Gross amount (calculated)', t.gross],
           ['Discount', t.discount === null ? null : -t.discount],
           ['GST', t.gst],
         ].map(([label, value]) => (
@@ -104,9 +128,10 @@ export default function Review() {
         ))}
         <View style={s.tear} />
         <Row style={{ justifyContent: 'space-between' }}>
-          <T v="heading">Total</T>
-          <T v="amount">{money(t.total)}</T>
+          <T v="heading">Calculated total</T>
+          <T v="amount">{money(calculatedTotal)}</T>
         </Row>
+        <Row style={{justifyContent:'space-between'}}><T v="heading">Printed invoice total</T><T v="amount">{money(invoice.printedTotal)}</T></Row>
       </View>
 
       <Picker

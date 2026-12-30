@@ -7,11 +7,12 @@ import { C } from '@/constants/theme';
 import { MEDICINES, type Item } from '@/data/mock';
 import { itemIssues, lineAmounts, money, nextId, usePurchase } from '@/store/purchase';
 
-type NumberKey = 'qty' | 'free' | 'mrp' | 'rate' | 'discount' | 'gst';
+type NumberKey = 'qty' | 'free' | 'mrp' | 'rate' | 'discount' | 'gst' | 'printedAmount';
 const numberFields: [NumberKey, string][][] = [
   [['qty', 'Quantity'], ['free', 'Free quantity']],
   [['mrp', 'MRP'], ['rate', 'Purchase rate']],
   [['discount', 'Discount %'], ['gst', 'GST %']],
+  [['printedAmount', 'Printed amount']],
 ];
 
 export default function ItemEditor() {
@@ -19,11 +20,11 @@ export default function ItemEditor() {
   const { items, saveItem, removeItem } = usePurchase();
   const existing = items.find((i) => i.id === id);
   const [item, setItem] = useState<Item>(
-    existing ?? { id: nextId(), billName: 'New medicine', code: null, match: 'unmatched', pack: '', batch: '', expiry: '', qty: null, free: null, mrp: null, rate: null, discount: null, gst: null, hsn: '' },
+    existing ?? { id: nextId(), billName: '', category:'general', code: null, match: 'unmatched', pack: '', batch: '', expiry: '', qty: null, free: null, mrp: null, rate: null, discount: null, gst: null, hsn: '' },
   );
   // Numbers stay as typed text so decimals such as "12." are not lost mid-entry.
   const [text, setText] = useState(() =>
-    Object.fromEntries(numberFields.flat().map(([k]) => [k, item[k] === null ? '' : String(item[k])])),
+    Object.fromEntries(numberFields.flat().map(([k]) => [k, item[k] == null ? '' : String(item[k])])),
   );
   const [picking, setPicking] = useState(false);
   const patch = (p: Partial<Item>) => setItem((i) => ({ ...i, ...p }));
@@ -31,7 +32,7 @@ export default function ItemEditor() {
 
   return (
     <Screen
-      title={existing ? 'Edit medicine' : 'Add medicine'}
+      title={existing ? 'Edit product' : 'Add product'}
       right={<IconButton icon="close" label="Close without saving" onPress={() => router.back()} />}
       footer={
         <Row>
@@ -47,7 +48,7 @@ export default function ItemEditor() {
             />
           )}
           <Button
-            title="Save medicine"
+            title="Save product"
             style={{ flex: 1 }}
             onPress={() => {
               saveItem(item);
@@ -57,9 +58,15 @@ export default function ItemEditor() {
         </Row>
       }>
       <Card onPress={() => setPicking(true)}>
-        <T v="small" color={C.muted}>Medicine (tap to change)</T>
+        <T v="small" color={C.muted}>Product master (optional)</T>
         <T v="heading" color={master ? C.ink : C.primary}>{master?.name ?? 'Choose from master list'}</T>
       </Card>
+      <Field label="Product name on bill" value={item.billName} onChangeText={(billName)=>patch({billName})}/>
+      <Field label="Unit (Nos, PKT, etc.)" value={item.unit??''} onChangeText={(unit)=>patch({unit})}/>
+      <Row>
+        <Button title="General item" kind={item.category==='general'?'primary':'secondary'} style={{flex:1}} onPress={()=>patch({category:'general'})}/>
+        <Button title="Medical item" kind={item.category!=='general'?'primary':'secondary'} style={{flex:1}} onPress={()=>patch({category:'medicine'})}/>
+      </Row>
       <Row style={{ alignItems: 'flex-end' }}>
         <Field label="Batch number" value={item.batch} onChangeText={(batch) => patch({ batch })} autoCapitalize="characters" style={{ flex: 1 }} />
         <Field label="Expiry (MM/YY)" value={item.expiry} onChangeText={(expiry) => patch({ expiry })} keyboardType="numbers-and-punctuation" maxLength={5} style={{ flex: 1 }} />
@@ -94,7 +101,7 @@ export default function ItemEditor() {
       ))}
       <Picker
         visible={picking}
-        title="Choose medicine"
+        title="Choose product"
         initialQuery={item.billName}
         options={MEDICINES}
         onClose={() => setPicking(false)}

@@ -26,7 +26,7 @@ export default function Scan() {
     setBusy(true);
     setError('');
     try {
-      const photo = await camera.current?.takePictureAsync({ quality: 0.8 });
+      const photo = await camera.current?.takePictureAsync({ quality: 1 });
       if (photo) {
         addPages([{ uri: photo.uri, name: `Page ${pages.length + 1}`, kind: 'image' }]);
         if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -39,7 +39,7 @@ export default function Scan() {
   };
 
   const fromGallery = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.8 });
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, quality: 1 });
     if (res.canceled) return;
     addPages(res.assets.map((a, i) => ({ uri: a.uri, name: a.fileName ?? `Image ${i + 1}`, kind: 'image' as const })));
     router.replace('/preview');
