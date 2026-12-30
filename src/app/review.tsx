@@ -83,6 +83,7 @@ export default function Review() {
         {__DEV__ && !!ocrWords && <Button title="Print OCR coordinates to terminal" kind="secondary" onPress={()=>{
           ocrWords.forEach((page,index)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(index+1),JSON.stringify(page,null,2)));
           logOCR('MEDIPLUS OCR RAW',scannedText??'');
+          logOCR('MEDIPLUS OCR LAYOUT',layoutText??'');
         }}/>}
         <T v="small" color={C.muted}>Debug data stays on the device. Development logs may contain invoice details; redact sensitive details before sharing.</T>
       </Card>}

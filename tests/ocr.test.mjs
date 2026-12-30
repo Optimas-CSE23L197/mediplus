@@ -170,3 +170,42 @@ test('strip glued row index only in serial-column geometry',()=>{
   .map(w=>w.y===145&&w.x===35?{...w,text:'1CPVC',x:12,width:57}:w);
  assert.equal(parseBill([page],[],[]).items[0].billName,'CPVC Pipe 20mm');
 });
+test('buyer-copy label does not hide vendor, medical multi-column table and split GST decimals parse',()=>{
+ const a=(text,x,y,width=42)=>positioned(text,x,y,width,-0.045);
+ const page=[
+  a('TAX INVOICE',330,15,100),a('Original for Buyer',700,15,130),
+  a('Example Drugs & Surgicals',240,35,240),a('GSTIN 19ABCDE1234F1Z5',80,51,180),
+  a('BILLED TO (BUYER)',12,70,140),a('Invoice Details',520,70,130),
+  a('Example Buyer',12,85,130),a('Invoice N0.:',520,85,85),a('MED/321',670,85,65),
+  a('Invoice Date',520,100,80),a('14-12-2026',670,100,90),
+  a('S.No.',12,145,24),a('Producl',95,145,55),a('HSN',250,145,33),a('Pack',310,145,35),
+  a('Qly',370,145,28),a('Free',415,145,34),a('Batch',465,145,40),a('Exp',520,145,28),
+  a('MRP',575,145,34),a('Rate',635,154,28),a('Dis%',685,154,30),a('GST%',735,154,34),a('Amount',790,154,55),
+  a('1',12,175,8),a('Sample Kit',54,175,115),a('90189099',240,175,62),a('1X25S',310,175,44),
+  a('10',370,175,18),a('0',420,175,8),a('B031',465,175,34),a('07/31',520,175,40),
+  a('230.00',570,175,46),a('12.50',630,175,42),a('0.00',685,175,30),a('5.0',735,175,22),a('125.00',790,175,55),
+  a('Sub Total',650,220,70),a('125.00',790,220,50),
+  a('ADD CGST',650,235,70),a('3',790,235,8),a('.',801,235,4),a('12',808,235,16),
+  a('ADD SGST',650,250,70),a('3',790,250,8),a('.',801,250,4),a('13',808,250,16),
+  a('TOTAL GST',12,265,70),a('6.25',245,265,32),a('GRAND TOTAL (Rs.)',630,265,128),a('131.25',790,265,55),
+ ];
+ const r=parseBill([page],[],[]);
+ assert.equal(r.invoice.vendorOnBill,'Example Drugs & Surgicals');
+ assert.equal(r.invoice.number,'MED/321');
+ assert.equal(r.invoice.printedTax,6.25);
+ assert.equal(r.invoice.printedSubtotal,125);
+ assert.equal(r.invoice.printedTotal,131.25);
+ assert.equal(r.items.length,1,JSON.stringify(r));
+ assert.equal(r.items[0].billName,'Sample Kit');assert.equal(r.items[0].qty,10);
+ assert.equal(r.items[0].rate,12.5);assert.equal(r.items[0].gst,5);
+ assert.equal(r.items[0].batch,'B031');
+ const noName=page.filter(w=>w.text!=='Producl');
+ assert.equal(parseBill([noName],[],[]).items[0].billName,'Sample Kit');
+});
+test('a partial CGST/SGST footer is not reported as total tax',()=>{
+ const page=hardware('HW-100',0).filter(w=>w.y!==183);
+ const r=parseBill([page],[],[]);
+ assert.equal(r.invoice.printedTax,null);
+ assert.equal(r.items[0].gst,null);
+ assert.ok(r.invoice.extractionWarnings.some(w=>w.includes('Incomplete or conflicting GST')));
+});

@@ -5,20 +5,20 @@ export type Word = { text: string; x: number; y: number; width: number; height: 
 type Column = 'name' | 'pack' | 'hsn' | 'batch' | 'expiry' | 'qty' | 'free' | 'mrp' | 'rate' | 'rateInclusive' | 'unit' | 'discount' | 'gst' | 'cgst' | 'sgst' | 'igst' | 'amount' | 'serial' | 'other';
 type Header = { col: Column; left: number; right: number };
 const HEADINGS: [Column, RegExp][] = [
-  ['name', /^(product(?:name)?|item(?:name)?|description(?:ofgoods)?|particulars|medicine(?:name)?|drug(?:name)?)$/],
+  ['name', /^(product(?:name|description)?|producl|produc|prod|item(?:name|description)?|description(?:ofgoods)?|descriplion|particulars|medicine(?:name)?|drug(?:name)?)$/],
   ['pack', /^(pack|packing|packsize)$/],
   ['batch', /^(batch|bno|batchno|batchnumber)$/],
   ['expiry', /^(exp|expiry|expdt|expdate|expirydate)$/],
   ['free', /^(free|fr|sch|scheme|freeqty)$/],
-  ['qty', /^(qty|quantity|qnty|billedqty)$/],
+  ['qty', /^(qty|qly|qiy|oty|qtv|quantity|quantily|qnty|billedqty)$/],
   ['mrp', /^mrp$/],
   ['rate', /^(rate|ptr|prate|purchaserate|unitrate)$/],
-  ['discount', /^(disc|dis|discount|discpercent)$/],
+  ['discount', /^(disc|dis|discount|discpercent|discountpercent)$/],
   ['cgst', /^cgst$/], ['sgst', /^sgst$/], ['igst', /^igst$/],
-  ['gst', /^(gst|tax|gstpercent)$/],
+  ['gst', /^(gst|gstinc|gstpercentage|tax|gstpercent)$/],
   ['amount', /^(amount|amt|value|netamount|netamt|linetotal)$/],
-  ['hsn', /^(hsn|hsncode|hsnsac|sac)$/],
-  ['serial', /^(sn|sno|sl|slno|sr|srno|serialno)$/],
+  ['hsn', /^(hsn|hsncode|hsnsac|hsrn|h5n|sac)$/],
+  ['serial', /^(sn|sno|sl|slno|sr|srno|serialno|slnumber)$/],
   ['unit', /^(per|unit|uom)$/],
   ['other', /^(mfg|mfr|manufacture|manufacturer)$/],
 ];
@@ -42,7 +42,17 @@ export function toRows(words: Word[], slope = 0, drift = 0, pivotY = 0, pageHeig
 const text = (row: Word[]) => row.map(w => w.text).join(' ');
 const heading = (s: string) => HEADINGS.find(([, re]) => re.test(s.toLowerCase().replace(/0/g,'o').replace(/[^a-z]/g, '')))?.[0];
 
-function findHeader(row: Word[]): Header[] | null {
+function headerWords(row:Word[]):Word[]{
+  return row.flatMap(w=>{
+    const pieces=w.text.trim().split(/\s+/);
+    if(heading(w.text)||pieces.length<2||!pieces.every(p=>heading(p)||/^(?:%|no\.?)$/i.test(p)))return [w];
+    let offset=0;
+    return pieces.map(p=>{const start=w.text.indexOf(p,offset);offset=start+p.length;
+      return {...w,text:p,x:w.x+w.width*start/w.text.length,width:w.width*p.length/w.text.length};});
+  });
+}
+function findHeader(input: Word[]): Header[] | null {
+  const row=headerWords(input);
   const found: Header[] = [];
   for (let i = 0; i < row.length; i++) {
     const w = row[i], next = row[i+1];
@@ -58,7 +68,17 @@ function findHeader(row: Word[]): Header[] | null {
   const rates = found.filter(h=>h.col==='rate');
   // In the common two-rate layout, preserve both columns rather than merging them.
   if (rates.length === 2) rates[0].col='rateInclusive';
-  return found.some(h => h.col === 'name') && found.some(h => h.col === 'qty') && found.length >= 4 ? found : null;
+  const has=(col:Column)=>found.some(h=>h.col===col);
+  const medicalAnchors=found.filter(h=>['hsn','pack','batch','expiry','mrp','free'].includes(h.col)).length;
+  // Some scans lose one printed heading entirely. Allow the remaining strong
+  // medical table anchors to identify the table, but leave missing cells blank.
+  if(!has('name')&&has('qty')&&has('rate')&&has('amount')&&medicalAnchors>=3){
+    const first=found.find(h=>h.col!=='serial');
+    const serial=found.find(h=>h.col==='serial');
+    if(first&&serial&&first.left-serial.right>20)found.push({col:'name',left:serial.right,right:first.left});
+    found.sort((a,b)=>a.left-b.left);
+  }
+  return has('name')&&found.length>=4&&(has('qty')||(has('rate')&&has('amount')&&medicalAnchors>=3))?found:null;
 }
 function splitColumns(row: Word[], header: Header[]) {
   const cells: Partial<Record<Column, string>> = {};
@@ -81,16 +101,24 @@ function splitColumns(row: Word[], header: Header[]) {
 /** Merge only adjacent heading fragments, never product rows or an inclusive-tax subheading. */
 function joinHeaderFragments(rows:Word[][]):Word[][] {
   const result:Word[][]=[];
-  const headerish=(row:Word[])=>row.length>0&&
-    row.some(w=>heading(w.text)!==undefined)&&row.every(w=>heading(w.text)!==undefined||/^(?:of|goods|no\.?|%|name|code|number|\(?incl\.?(?:\s+of\s+tax)?\)?|tax\)?)$/i.test(w.text.trim()));
+  const headerish=(row:Word[])=>{
+    const parts=headerWords(row);
+    const recognized=parts.filter(w=>heading(w.text)!==undefined).length;
+    return recognized>0&&parts.filter(w=>!heading(w.text)&&! /^(?:of|goods|no\.?|%|name|code|number|\(?incl\.?(?:\s+of\s+tax)?\)?|tax\)?)$/i.test(w.text.trim())).length<=1&&
+      !parts.some(w=>/\d{2,}|\d[.,]\d/.test(w.text));
+  };
   for(let i=0;i<rows.length;i++){
-    const current=rows[i],next=rows[i+1];
-    if(next&&headerish(current)&&headerish(next)){
-      const combined=[...current,...next].filter(w=>!/^\(?incl\.?\s+of\s+tax\)?$/i.test(w.text.trim())).sort((a,b)=>a.x-b.x);
-      const merged=findHeader(combined),a=findHeader(current),b=findHeader(next);
-      if(merged&&merged.length>Math.max(a?.length??0,b?.length??0)){
-        result.push(combined);i++;continue;
+    const current=rows[i];
+    if(headerish(current)){
+      let best=current,used=0;
+      const original=findHeader(current);
+      let combined=current;
+      for(let k=1;k<=2&&i+k<rows.length&&headerish(rows[i+k]);k++){
+        combined=[...combined,...rows[i+k]].filter(w=>!/^\(?incl\.?\s+of\s+tax\)?$/i.test(w.text.trim())).sort((a,b)=>a.x-b.x);
+        const merged=findHeader(combined);
+        if(merged&&merged.length>Math.max(original?.length??0,findHeader(best)?.length??0)){best=combined;used=k;}
       }
+      if(used){result.push(best);i+=used;continue;}
     }
     result.push(current);
   }
@@ -125,8 +153,9 @@ function layoutScore(rows:Word[][]) {
 }
 export function deskewRows(words:Word[]):Word[][] {
   if(!words.length)return [];
-  const nameWords=words.filter(w=>heading(w.text)==='name');
-  const qtyWords=words.filter(w=>heading(w.text)==='qty');
+  const tokens=headerWords(words);
+  const nameWords=tokens.filter(w=>heading(w.text)==='name');
+  const qtyWords=tokens.filter(w=>heading(w.text)==='qty');
   const candidates=new Set<number>([0]);
   for(const n of nameWords)for(const q of qtyWords){
     const dx=q.x+q.width/2-n.x-n.width/2;
@@ -134,6 +163,18 @@ export function deskewRows(words:Word[]):Word[][] {
     const slope=(centerY(q)-centerY(n))/dx;
     if(Math.abs(slope)<=0.16)candidates.add(Math.round(slope*1000)/1000);
   }
+  const anchors=tokens.filter(w=>['name','qty','hsn','pack','batch','expiry','mrp','rate','amount','free'].includes(heading(w.text)??'')).slice(0,60);
+  const votes=new Map<number,number>();
+  for(const a of anchors)for(const b of anchors){
+    if(heading(a.text)===heading(b.text))continue;
+    const dx=b.x+b.width/2-a.x-a.width/2;
+    if(dx<Math.max(a.height,b.height)*7)continue;
+    const slope=(centerY(b)-centerY(a))/dx;
+    if(Math.abs(slope)>0.16)continue;
+    const bucket=Math.round(slope*200)/200;
+    votes.set(bucket,(votes.get(bucket)??0)+1);
+  }
+  for(const [slope] of [...votes].sort((a,b)=>b[1]-a[1]).slice(0,8))candidates.add(slope);
   const pageHeight=Math.max(1,...words.map(w=>w.y+w.height))-Math.min(0,...words.map(w=>w.y));
   const pivotY=nameWords[0]?centerY(nameWords[0]):pageHeight*0.3;
   // Test the recognized header slope and nearby perspective gradients. Rank by
@@ -163,7 +204,12 @@ function quantity(s=''):{qty:number|null;free:number|null;unit:string}{
   const m=t.match(/^(\d+(?:\.\d+)?)\s*(?:\+\s*(\d+(?:\.\d+)?))?\s*(nos?\.?|pcs?\.?|pkts?\.?|packs?|box(?:es)?|bottles?|strips?|sets?|rolls?|kg|g|ltr|l|ml|m|mtr|meters?)?$/i);
   return m?{qty:toNumber(m[1]),free:toNumber(m[2]),unit:m[3]??''}:{qty:toNumber(t),free:null,unit:''};
 }
-const lastMoney=(line:string)=>toNumber(line.match(/-?\d[\d,]*(?:\.\d+)?\s*$/)?.[0]);
+const lastMoney=(line:string)=>toNumber(line.match(/-?\d[\d,]*(?:[ \t]*\.[ \t]*\d+)?\s*$/)?.[0]);
+function moneyAfterLabel(line:string,label:RegExp){
+  const match=line.match(label);if(!match||match.index===undefined)return null;
+  const rest=line.slice(match.index+match[0].length);
+  return toNumber(rest.match(/^\s*(?:\(Rs\.\)|Rs\.?|INR|₹)?\s*[:₹]?\s*(-?\d[\d,]*(?:[ \t]*\.[ \t]*\d+)?)(?![\d.,%])/i)?.[1]);
+}
 /** Strict numeric parsing: a blank/garbled cell is not the same thing as a printed zero. */
 export function toNumber(s = ''): number | null {
   const t = s.trim().replace(/^(?:₹|Rs\.?|INR)\s*/i, '').replace(/\s*%$/, '').replace(/,/g, '').replace(/\s*\.\s*/g,'.');
@@ -213,9 +259,9 @@ const normDate=(raw:string)=>{
   return month>=1&&month<=12?`${m[1].padStart(2,'0')}/${String(month).padStart(2,'0')}/${m[3].length===2?'20'+m[3]:m[3]}`:'';
 };
 const invoiceNumber=(s:string)=>{
-  const m=s.match(/\b(?:invoice|inv|bill)[ \t]*(?:no\s*\.?|number|#)[ \t.:#-]*(?:\r?\n[ \t]*)?([A-Z0-9]+(?:[ \t]*[/.-][ \t]*[A-Z0-9]+)*)/i);
-  const candidate=m?.[1]?.replace(/\s+/g,'')??'';
-  return /\d/.test(candidate)?candidate:'';
+  const matches=s.matchAll(/\b(?:invoice|inv|bill)\.?[ \t]*(?:n[o0º]\s*\.?|number|#)[ \t.:#-]*(?:\r?\n[ \t]*)?([A-Z0-9]+(?:[ \t]*[/.-][ \t]*[A-Z0-9]+)*)/gi);
+  for(const m of matches){const candidate=m[1].replace(/\s+/g,'');if(/\d/.test(candidate))return candidate;}
+  return '';
 };
 const gstCandidates=(lines:string[])=>{
   const out:string[]=[];
@@ -231,6 +277,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
   let printedTotal:number|null=null, printedSubtotal:number|null=null, roundOff:number|null=null;
   let firstInvoiceNumber='';
+  let explicitPrintedTax:number|null=null;
   const acceptedRaw:string[]=[];
   const taxes = new Map<string,{rate:number|null;amount:number|null}>();
   for (const [pageIndex,words] of pages.entries()) {
@@ -257,11 +304,14 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       const outputTax=line.match(/\b(CGST|SGST|IGST)\s*(?:output|@)/i);
       const addTax=line.match(/\bADD\s+(CGST|SGST|IGST)\b/i);
       const tax=outputTax??addTax;
+      const totalGST=moneyAfterLabel(line,/\b(?:total\s+gst|total\s+tax(?:\s+amount)?|gst\s+total)\b/i);
+      if(totalGST!==null)explicitPrintedTax=totalGST;
       if(explicitTotal){const n=lastMoney(line); if(n!==null)printedTotal=n;}
       if(rounding){const n=lastMoney(line);if(n!==null)roundOff=n;}
       if(tax){
         const rate=outputTax?toNumber(line.match(/(?:@\s*)?(\d+(?:\.\d+)?)\s*%/)?.[1]):null;
-        taxes.set(tax[1].toUpperCase(),{rate,amount:lastMoney(line)});
+        const amount=addTax?moneyAfterLabel(line,/\bADD\s+(?:CGST|SGST|IGST)\b/i):lastMoney(line);
+        if(amount!==null||!taxes.has(tax[1].toUpperCase()))taxes.set(tax[1].toUpperCase(),{rate,amount});
       }
       // Generic Tally-style total row is only authoritative in the item table/after its footer.
       if(header && /^total(?:\s|:|$)/i.test(line) && /(?:₹|\bRs\.?|\bNos\.?|\bPKT\b)/i.test(line)){
@@ -321,9 +371,13 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   // When no per-line GST is printed, accept a single invoice-wide rate only when
   // the printed tax amounts reconcile with the sum of the pre-tax line amounts.
   const taxParts=[...taxes.values()];
-  const printedTax=taxParts.length&&taxParts.every(t=>t.amount!==null)?rounded(taxParts.reduce((s,t)=>s+t.amount!,0)):null;
+  const completeTaxComponents=(taxes.size===1&&taxes.has('IGST'))||(taxes.size===2&&taxes.has('CGST')&&taxes.has('SGST'));
+  const componentTax=completeTaxComponents&&taxParts.every(t=>t.amount!==null)?rounded(taxParts.reduce((s,t)=>s+t.amount!,0)):null;
+  if(taxes.size&&!completeTaxComponents&&explicitPrintedTax===null)warnings.push('Incomplete or conflicting GST components; printed tax total not assumed.');
+  const printedTax=explicitPrintedTax??componentTax;
+  if(explicitPrintedTax!==null&&componentTax!==null&&Math.abs(explicitPrintedTax-componentTax)>0.02)warnings.push('Printed total GST differs from the extracted tax components; review the footer.');
   const base=items.length&&items.every(i=>i.printedAmount!==null&&i.printedAmount!==undefined)?rounded(items.reduce((s,i)=>s+i.printedAmount!,0)):null;
-  if(base!==null&&printedTax!==null&&taxParts.every(t=>t.rate!==null)&&taxParts.length<=2&&!(taxes.has('IGST')&&taxes.size>1)){
+  if(base!==null&&printedTax!==null&&componentTax!==null&&Math.abs(printedTax-componentTax)<=0.02&&taxParts.every(t=>t.rate!==null)&&taxParts.length<=2&&!(taxes.has('IGST')&&taxes.size>1)){
     const gst=taxParts.reduce((s,t)=>s+t.rate!,0);
     const reconciles=taxParts.every(t=>Math.abs(rounded(base*t.rate!/100)-t.amount!)<=0.15);
     if(reconciles&&items.every(i=>i.gst===null||i.gst===gst)){
@@ -350,16 +404,19 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   if(derivedRates)warnings.push(`${derivedRates} purchase rate(s) calculated from quantity, printed taxable amount and tax-inclusive rate. Verify against the bill.`);
   if(items.some(i=>i.category==='general'))warnings.push('General purchase layout detected. Batch, expiry and MRP may not apply.');
   const headerText=headerRows.join('\n');
-  const buyerStart=headerRows.findIndex(l=>/\b(?:party\s*:|billed\s+to|buyer\b|bill\s+to|ship\s+to)/i.test(l));
+  const buyerMarker=(l:string)=>/\b(?:party\s*:|billed\s+to|bill\s+to|ship\s+to|buyer\s*:)/i.test(l)&&!/original\s+for/i.test(l);
+  const buyerStart=headerRows.findIndex(buyerMarker);
   const supplierRows=buyerStart>=0?headerRows.slice(0,buyerStart):headerRows;
   const rawLines=(rawPages[0]??'').split(/\r?\n/);
-  const rawBuyer=rawLines.findIndex(l=>/\b(?:party\s*:|billed\s+to|buyer\b|bill\s+to|ship\s+to)/i.test(l));
+  const rawBuyer=rawLines.findIndex(buyerMarker);
   const supplierGst=gstCandidates(supplierRows);
   const rawSupplier=rawBuyer>=0?gstCandidates(rawLines.slice(0,rawBuyer)):[];
   const gstins=[...new Set([...gstCandidates(headerRows),...gstCandidates(rawLines)])];
   // Prefer a company-like line; ignore jurisdiction, invoice labels, dates and address metadata.
-  const isName=(l:string)=>/[a-z]{3}/i.test(l)&&!/(?:jurisdiction|original for|tax invoice|gst invoice|invoice details|invoice no|ref\.?\s*no|^date|^gst|^phone|^e-mail|^udyam|^irn|^ack|^state|^pan)/i.test(l);
-  const vendorOnBill=supplierRows.find(l=>isName(l)&&/\b(?:brothers|drugs|surgicals|pharma|medical|medico|distributors|agencies|traders|enterprises|regd|pvt|ltd)\b/i.test(l))??supplierRows.find(isName)??'';
+  const isName=(l:string)=>/[a-z]{3}/i.test(l)&&!/(?:jurisdiction|original for|tax invoice|gst invoice|invoice details|invoice no|current outstanding|balance|billed to|ref\.?\s*no|^date|^gst|^phone|^e-mail|^udyam|^irn|^ack|^state|^pan)/i.test(l);
+  const companyLine=(l:string)=>isName(l)&&/\b(?:brothers|drugs|surgicals|pharma|medical|medico|distributors|agencies|traders|enterprises|regd|pvt|ltd)\b/i.test(l);
+  const rawHeader=rawLines.slice(0,rawBuyer>=0?rawBuyer:Math.min(rawLines.length,20));
+  const vendorOnBill=supplierRows.find(companyLine)??rawHeader.find(companyLine)??supplierRows.find(isName)??rawHeader.find(isName)??'';
   const exactVendor=matchMaster(vendorOnBill,vendors);
   const eligible=supplierGst.length===1&&rawSupplier.length<=1&&(!rawSupplier.length||rawSupplier[0]===supplierGst[0])?supplierGst:!supplierGst.length&&rawSupplier.length===1?rawSupplier:gstins.length===1?gstins:[];
   const gstMatches=vendors.filter(v=>eligible.includes(v.detail.trim().toUpperCase()));
@@ -373,6 +430,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       if(m){const n=toNumber(m[1]);if(n!==null)printedTotal=n;}
     }
   }
+  if(printedTotal!==null&&printedSubtotal!==null&&printedTax!==null&&Math.abs(rounded(printedSubtotal+printedTax+(roundOff??0))-printedTotal)>1)warnings.push('Printed subtotal, tax and grand total do not reconcile. Check charges, discount, round-off and OCR footer.');
   const number=invoiceNumber(headerText)||firstInvoiceNumber||invoiceNumber(rawPages[0]??'');
   const dateRows=[...headerRows,...rawLines].filter(l=>!/^\s*(?:ack|due|order|challan|ref)\b/i.test(l));
   const dateLine=dateRows.find(l=>/\b(?:invoice|inv|bill)\b.*\b(?:date|dated|dt)\b/i.test(l)&&normDate(l.slice(l.search(/\b(?:date|dated|dt)\b/i)))) ??
