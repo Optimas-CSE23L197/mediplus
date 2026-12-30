@@ -260,3 +260,20 @@ test('local OCR retry adds missing fields without overwriting a known amount or 
  assert.equal(acceptOCRRetry(original,{...good,items:good.items.map(i=>({...i,qty:999}))}),false);
  assert.equal(acceptOCRRetry(good,good),false);
 });
+
+const word=(text,x,y)=>({text,x,y,width:text.length*9,height:16});
+const cols=(y,list)=>list.map(([x,t])=>word(t,x,y));
+const tableHead=cols(100,[[20,'Product'],[300,'Pack'],[380,'Batch'],[470,'Exp'],[560,'Qty'],[640,'MRP'],[720,'Rate'],[800,'GST'],[880,'Amount']]);
+const tableLine=(y,name)=>cols(y,[[20,name],[300,'15s'],[380,'AB12'],[470,'10/28'],[560,'10'],[640,'34.00'],[720,'24.00'],[800,'12'],[880,'240.00']]);
+
+test('rows on a page without headings use the previous columns',()=>{
+  const r=parseBill([[...tableHead,...tableLine(130,'PARACETAMOL')],[...tableLine(40,'CETIRIZINE'),...tableLine(70,'AZITHRAL')]],[],[]);
+  assert.deepEqual(r.items.map(i=>i.billName),['PARACETAMOL','CETIRIZINE','AZITHRAL']);
+  assert.equal(r.items[2].rate,24);
+});
+
+test('row numbers glued to names are removed',()=>{
+  const names=['1Cpvc Pipe','2Cpvc Tee','zBolt Fastner','VTeflon Tap'];
+  const r=parseBill([[...tableHead,...names.flatMap((n,i)=>tableLine(130+i*30,n))]],[],[]);
+  assert.deepEqual(r.items.map(i=>i.billName),['Cpvc Pipe','Cpvc Tee','Bolt Fastner','Teflon Tap']);
+});

@@ -352,6 +352,17 @@ const gstCandidates=(lines:string[])=>{
   }
   return [...new Set(out)];
 };
+// "100mm" is often read as "10Omm".
+const fixZeroes=(s:string)=>s.replace(/(\d)[Oo](?=\d|\s?(?:mm|ml|mt|mtr|cm|gm)\b)/g,'$10');
+// A row number read into the name, sometimes as a letter: "1Cpvc", "zBolt", "L6Parry".
+const rowMark=/^(?:\d{1,3}|L\d|[a-z]|[VJ])\s?(?=[A-Z][a-z]{2})/;
+function stripRowMarks(items:Item[]){
+  // Only when the bill clearly glues numbers to names, so names like "iPhone" are left alone elsewhere.
+  const numbered=items.filter(i=>/^\d{1,3}\s?[A-Z][a-z]{2}/.test(i.billName)).length;
+  if(numbered<2)return;
+  for(const i of items)i.billName=i.billName.replace(rowMark,'');
+}
+
 export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[], rawPages:string[]=[]): {invoice:Invoice;items:Item[]} {
   const recoverableRates=new Set<Item>();
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
@@ -360,6 +371,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
   let explicitPrintedTax:number|null=null;
   const acceptedRaw:string[]=[];
   const taxes = new Map<string,{rate:number|null;amount:number|null}>();
+  let carried:{header:Header[];width:number}|null=null;
   for (const [pageIndex,words] of pages.entries()) {
     let header:Header[]|null=null, inTable=false, sawFooter=false;
     let lastItem:Item|undefined;
@@ -374,6 +386,13 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
     if(thisNumber&&!firstInvoiceNumber)firstInvoiceNumber=thisNumber;
     acceptedRaw.push(rawPages[pageIndex]??'');
     let tableRows=0;
+    // A following page often has no headings: reuse the previous page's columns, scaled to this photo.
+    const width=Math.max(1,...words.map(w=>w.x+w.width));
+    if(firstHeader<0&&carried){
+      const scale=width/carried.width;
+      header=carried.header.map(h=>({...h,left:h.left*scale,right:h.right*scale}));inTable=true;
+      warnings.push(`Page ${pageIndex+1}: no table headings, so columns from the previous page were used. Check these rows.`);
+    }
     for(const row of rows) {
       const line=text(row).trim(); allRows.push(line);
       // Footer values must be captured even on pages without products.
@@ -400,7 +419,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       if(subtotal){const n=lastMoney(line);if(n!==null)printedSubtotal=n;}
       if(footer.test(line)||rounding||tax||explicitTotal||subtotal||summary){if(header)sawFooter=true;inTable=false;continue;}
       const found=findHeader(row);
-      if(found&&!sawFooter){header=found;inTable=true;if(found.some(h=>h.col==='rateInclusive'))warnings.push('Two rate columns detected. Confirm that the purchase rate excludes tax.');continue;}
+      if(found&&!sawFooter){header=found;carried={header:found,width};inTable=true;if(found.some(h=>h.col==='rateInclusive'))warnings.push('Two rate columns detected. Confirm that the purchase rate excludes tax.');continue;}
       if(pageIndex===0&&!header)headerRows.push(line);
       if(!inTable||!header)continue;
       const c=splitColumns(row,header);
@@ -414,6 +433,10 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
         const prefix=billName.match(/^(\d{1,3})(?=[A-Za-z]{2})/);
         if(prefix&&Number(prefix[1])===tableRows+1)billName=billName.slice(prefix[1].length);
       }
+      // "392590902.00" is an 8 digit HSN followed by the quantity.
+      const merged=(c.hsn??'').replace(/\s/g,'').match(/^(\d{8})(\d{1,5}\.\d{2})$/);
+      if(merged){c.hsn=merged[1];if(!c.qty)c.qty=merged[2];}
+      billName=fixZeroes(billName);
       const q=quantity(c.qty);
       const rate=rateNumber(c.rate), mrp=toNumber(c.mrp), printedAmount=toNumber(c.amount);
       // Second line of laboratory product descriptions often contains its pack size.
@@ -449,6 +472,7 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
     }
     if(!header||(!tableRows&&!sawFooter))warnings.push(`Page ${pageIndex+1}: no readable product table; check for missing items.`);
   }
+  stripRowMarks(items);
   // When no per-line GST is printed, accept a single invoice-wide rate only when
   // the printed tax amounts reconcile with the sum of the pre-tax line amounts.
   const taxParts=[...taxes.values()];
@@ -510,6 +534,10 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       const m=page.match(/(?:grand\s*total|net\s*(?:amount|payable))\s*(?:\(Rs\.\))?\s*[:₹]?\s*(-?\d[\d,]*(?:\.\d+)?)/i);
       if(m){const n=toNumber(m[1]);if(n!==null)printedTotal=n;}
     }
+  }
+  // A subtotal far above the grand total is a misread, usually a lost decimal point.
+  if(printedTotal!==null&&printedTotal>0&&printedSubtotal!==null&&printedSubtotal>printedTotal*2){
+    printedSubtotal=null;warnings.push('Printed subtotal was misread and has been left blank.');
   }
   if(printedTotal!==null&&printedSubtotal!==null&&printedTax!==null&&Math.abs(rounded(printedSubtotal+printedTax+(roundOff??0))-printedTotal)>1)warnings.push('Printed subtotal, tax and grand total do not reconcile. Check charges, discount, round-off and OCR footer.');
   const number=invoiceNumber(headerText)||firstInvoiceNumber||invoiceNumber(rawPages[0]??'');
