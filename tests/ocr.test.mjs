@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBill, toNumber, toExpiry, matchMaster } from '../src/ocr/parse-bill.ts';
+import { completeLines } from '../src/ocr/complete.ts';
 import { totals, itemIssues, isInvoiceDate, invoiceIssues } from '../src/ocr/validate-bill.ts';
 
 const vendors=[{code:'V1',name:'ABC Pharma',detail:'19ABCDE1234F1Z5'}];
@@ -323,4 +324,13 @@ test('line discount and tax-inclusive amounts are explained',()=>{
 test('text whose figures do not multiply out is not turned into items',()=>{
  const page=sheet([['Phone','373','2324','917'],['Account','503','0052','2151']],[40,300,400,500]);
  assert.equal(parseBill([page],[],[]).items.length,0);
+});
+
+test('a missing quantity, rate or amount is calculated from the other two and GST from the tax total',()=>{
+ const line=(qty,rate,printedAmount)=>({billName:'x',qty,rate,printedAmount,discount:null,gst:null});
+ const r=completeLines([line(20,207.63,null),line(2,null,67.8),line(null,237,474.58),line(4,null,null)].slice(0,3),845.1);
+ assert.deepEqual(r.items.map(i=>[i.qty,i.rate,i.printedAmount,i.discount,i.gst]),
+  [[20,207.63,4152.6,0,18],[2,33.9,67.8,0,18],[2,237.29,474.58,0,18]]);
+ const unreadable=completeLines([line(1000,null,null)],858.5);
+ assert.deepEqual([unreadable.items[0].rate,unreadable.items[0].printedAmount,unreadable.items[0].gst],[null,null,null]);
 });
