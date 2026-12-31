@@ -2,8 +2,8 @@ import type { Bill, Invoice, Item } from '../data/mock';
 
 const round = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export type Issue = { level: 'error' | 'warn'; text: string };
-export const money = (n: number | null) => n === null || !Number.isFinite(n) ? '—' :
-  `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const money = (n: number | null, currency='₹') => n === null || !Number.isFinite(n) ? '—' :
+  `${currency}${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const valid = (n: number | null): n is number => n !== null && Number.isFinite(n);
 
 export function lineAmounts(i: Item) {
@@ -42,9 +42,11 @@ export function itemIssues(i: Item): Issue[] {
   const error = (text:string) => out.push({level:'error',text});
   const general=i.category==='general';
   if (!i.billName.trim()) error('Product name is missing');
+  if(i.qtyCalculated) out.push({level:'warn',text:'Quantity calculated from other printed fields; verify against bill.'});
   if (i.rateSource==='calculated') out.push({level:'warn',text:'Purchase rate calculated from printed figures; verify against the bill.'});
   if (!i.code) out.push({level:'warn',text:'Product master not matched (demo master only)'});
-  if (!general && !i.batch.trim()) error('Batch number is missing');
+  if (!general && !i.batch.trim()) out.push({level:'warn',text:'Batch number is missing; confirm if applicable'});
+  if (!general && i.mrp===null) out.push({level:'warn',text:'MRP not read; confirm if applicable'});
   if (!general && !i.pack.trim()) out.push({level:'warn',text:'Pack size is missing'});
   const left=monthsLeft(i.expiry);
   if (left===null && !general) out.push({level:'warn',text:'Expiry not read; confirm if applicable'});
@@ -52,8 +54,8 @@ export function itemIssues(i: Item): Issue[] {
   else if (left!==null && left<=3) out.push({level:'warn',text:`Expires in ${left} months`});
   const fields: [number|null,string,number,number][] = [
     [i.qty,'Quantity',0,Infinity],[i.rate,'Purchase rate',0,Infinity],
-    ...(!general || i.free!==null?[[i.free,'Free quantity',0,Infinity] as [number|null,string,number,number]]:[]),
-    ...(!general || i.mrp!==null?[[i.mrp,'MRP',0,Infinity] as [number|null,string,number,number]]:[]),
+    ...(i.free!==null?[[i.free,'Free quantity',0,Infinity] as [number|null,string,number,number]]:[]),
+    ...(i.mrp!==null?[[i.mrp,'MRP',0,Infinity] as [number|null,string,number,number]]:[]),
     [i.discount,'Discount %',0,100],[i.gst,'GST %',0,100]
   ];
   for (const [n,label,min,max] of fields) {
@@ -75,6 +77,7 @@ const normalized = (v:string) => v.trim().toUpperCase();
 export function invoiceIssues(invoice:Invoice, items:Item[], history:Bill[], editingId?:string|null):Issue[] {
   const out: Issue[]=[];
   const error=(text:string)=>out.push({level:'error',text});
+  if(invoice.currency==='$') out.push({level:'warn',text:'Dollar-denominated invoice: verify currency and tax jurisdiction before posting. Generic tax is not Indian GST.'});
   if (!invoice.vendorCode) out.push({level:'warn',text:'Vendor master not matched (demo master only)'});
   if (!invoice.number.trim()) error('Invoice number is missing');
   if (!isInvoiceDate(invoice.date)) error('Enter a valid date as DD/MM/YYYY');
@@ -85,8 +88,9 @@ export function invoiceIssues(invoice:Invoice, items:Item[], history:Bill[], edi
   const calculated = totals(items).total;
   const total = calculated===null?null:round(calculated+(invoice.roundOff??0));
   if (!valid(invoice.printedTotal) || invoice.printedTotal < 0) error('Enter the printed invoice total from the bill');
-  else if (total !== null && Math.abs(round(total-invoice.printedTotal))>1)
-    out.push({level:'warn',text:`Total differs from the printed bill by ${money(Math.abs(round(total-invoice.printedTotal)))}; verify tax, discount and round-off.`});
+  else if (total !== null && Math.abs(round(total-invoice.printedTotal))>0.05)
+    out.push({level:'warn',text:`Total differs from the printed bill by ${money(Math.abs(round(total-invoice.printedTotal)),invoice.currency)}; verify tax, discount and round-off.`});
   for (const warning of invoice.extractionWarnings ?? []) out.push({level:'warn',text:warning});
   return out;
 }
+

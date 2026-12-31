@@ -7,7 +7,7 @@ import { C } from '@/constants/theme';
 import { MEDICINES, type Item } from '@/data/mock';
 import { itemIssues, lineAmounts, money, nextId, usePurchase } from '@/store/purchase';
 
-type NumberKey = 'qty' | 'rate' | 'discount' | 'gst' | 'printedAmount';
+type NumberKey = 'qty' | 'rate' | 'discount' | 'gst' | 'printedAmount' | 'mrp' | 'free';
 const numberFields: [NumberKey, string][][] = [
   [['qty', 'Quantity'], ['rate', 'Purchase rate']],
   [['discount', 'Discount %'], ['gst', 'GST %']],
@@ -16,14 +16,15 @@ const numberFields: [NumberKey, string][][] = [
 
 export default function ItemEditor() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { items, saveItem, removeItem } = usePurchase();
+  const { items, invoice, saveItem, removeItem } = usePurchase();
   const existing = items.find((i) => i.id === id);
   const [item, setItem] = useState<Item>(
     existing ?? { id: nextId(), billName: '', category:'general', code: null, match: 'unmatched', pack: '', batch: '', expiry: '', qty: null, free: null, mrp: null, rate: null, discount: null, gst: null, hsn: '' },
   );
+  const fields=item.category==='medicine'?[...numberFields,[['mrp','MRP'],['free','Free quantity']] as [NumberKey,string][]]:numberFields;
   // Numbers stay as typed text so decimals such as "12." are not lost mid-entry.
   const [text, setText] = useState(() =>
-    Object.fromEntries(numberFields.flat().map(([k]) => [k, item[k] == null ? '' : String(item[k])])),
+    Object.fromEntries(fields.flat().map(([k]) => [k, item[k] == null ? '' : String(item[k])])),
   );
   const [picking, setPicking] = useState(false);
   const patch = (p: Partial<Item>) => setItem((i) => ({ ...i, ...p }));
@@ -61,7 +62,14 @@ export default function ItemEditor() {
         <T v="heading" color={master ? C.ink : C.primary}>{master?.name ?? 'Choose from master list'}</T>
       </Card>
       <Field label="Product name on bill" value={item.billName} onChangeText={(billName)=>patch({billName})}/>
-      {numberFields.map((pair) => (
+      <Field label="Unit" value={item.unit??''} onChangeText={(unit)=>patch({unit})}/>
+      <Field label="HSN / SAC" value={item.hsn??''} onChangeText={(hsn)=>patch({hsn})}/>
+      {item.category==='medicine' && <>
+        <Field label="Batch" value={item.batch} onChangeText={(batch)=>patch({batch})}/>
+        <Field label="Expiry (MM/YY)" value={item.expiry} onChangeText={(expiry)=>patch({expiry})}/>
+        <Field label="Pack" value={item.pack} onChangeText={(pack)=>patch({pack})}/>
+      </>}
+      {fields.map((pair) => (
         <Row key={pair[0][0]} style={{ alignItems: 'flex-end' }}>
           {pair.map(([key, label]) => (
             <Field
@@ -74,7 +82,7 @@ export default function ItemEditor() {
                 if (!/^\d*\.?\d*$/.test(v)) return;
                 const clean = v;
                 setText((t) => ({ ...t, [key]: clean }));
-                patch({ [key]: clean === '' || clean === '.' ? null : Number(clean), ...(key==='rate'?{rateSource:'manual' as const}:{}) });
+                patch({ [key]: clean === '' || clean === '.' ? null : Number(clean), ...(key==='rate'?{rateSource:'manual' as const}:key==='qty'?{qtyCalculated:false}:{}) });
               }}
             />
           ))}
@@ -82,7 +90,7 @@ export default function ItemEditor() {
       ))}
       <Row style={{ justifyContent: 'space-between' }}>
         <T color={C.muted}>Line total</T>
-        <T v="amount">{money(lineAmounts(item).total)}</T>
+        <T v="amount">{money(lineAmounts(item).total,invoice.currency)}</T>
       </Row>
       {itemIssues(item).map((i) => (
         <Notice key={i.text} tone={i.level === 'error' ? 'danger' : 'warn'} text={i.text} />
@@ -101,3 +109,4 @@ export default function ItemEditor() {
     </Screen>
   );
 }
+

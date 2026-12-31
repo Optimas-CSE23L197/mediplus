@@ -350,3 +350,55 @@ test('bill total is read from the amount in words',()=>{
  assert.equal(totalInWords('Rupees One Lakh Five Only'),100005);
  assert.equal(totalInWords('Rupees Four Th0usand Only'),null);
 });
+
+
+test('retail tax invoice keeps all rows, including quantity one, accepts dollar unit price and full month date',()=>{
+  const x=[20,260,400,550];
+  const p=[
+    w('Example Pharmacy Address: Sample Street',20,10,210),
+    w('Invoice No INV-300',20,30,140),w('Issue Date: July 24, 2026',300,30,160),
+    ...sheet([['Medicine Name','Qty','Unit','Amount'],['Product A','30','$0.50','$15.00'],
+      ['Product B','100','$0.10','$10.00'],['Product C','60','$0.20','$12.00'],
+      ['Disposable supplies','1','$15.00','$15.00'],['Product D','10','$4.00','$40.00']],x),
+    w('Subtotal: $92.00',500,390,140),w('Tax (8.00%): $7.36',500,410,140),w('Grand Total: $99.36',500,430,140),
+  ];
+  const r=parseBill([p],[],[]);
+  assert.equal(r.invoice.vendorOnBill,'Example Pharmacy');assert.equal(r.invoice.date,'24/07/2026');
+  assert.equal(r.invoice.printedTotal,99.36);assert.equal(r.invoice.printedSubtotal,92);assert.equal(r.invoice.printedTax,7.36);assert.equal(r.invoice.currency,'$');
+  assert.deepEqual(r.items.map(i=>[i.qty,i.rate,i.printedAmount]),[[30,.5,15],[100,.1,10],[60,.2,12],[1,15,15],[10,4,40]]);
+  assert.ok(r.items.every(i=>i.gst===null));
+});
+
+test('explicit units and tax-per-unit recover rows with missing headings without silently correcting printed amounts',()=>{
+  const p=sheet([
+    ['1','Apple','5 KG','Rs. 100.00','Rs. 5.00 (5%)','Rs. 525.00'],
+    ['2','Orange','10 KG','Rs. 40.00','Rs. 2.00 (5%)','Rs. 525.00'],
+    ['3','Orange','5 KG','Rs. 40.00','Rs. 2.00 (5%)','Rs. 210.00'],
+  ],[10,50,260,400,540,700]);
+  const r=parseBill([[...p,w('Discount Rs. 100.00',550,310,160),w('Total 20 Rs. 55.00 Rs. 1055.00',400,340,260)]],[],[]);
+  assert.deepEqual(r.items.map(i=>[i.billName,i.qty,i.rate,i.gst,i.printedAmount]),
+     [['Apple',5,100,5,525],['Orange',10,40,5,525],['Orange',5,40,5,210]]);
+  assert.equal(r.invoice.printedDiscount,100);assert.equal(r.invoice.printedTotal,1055);assert.equal(r.invoice.printedTax,55);
+  assert.ok(r.invoice.extractionWarnings.some(s=>s.includes('Orange:')&&s.includes('do not reconcile')));
+});
+
+test('medical pattern recovers batch, expiry, HSN, MRP and rate even when headings are unreadable',()=>{
+  const p=sheet([
+    ['Alpha Tablet','A1','Dec 2024','Dec 2026','30045031','10 TBS','50,00','40,00','10.00','360.00'],
+    ['Beta Syrup','30045031','Jul 2023','Dec 2025','30045031','20 BTL','90.00','80.00','10.00','1,440.00'],
+    ['Gamma Cream','C23456','Jan 2022','Dec 2024','30042019','10 PKG','55.00','45,00','10.00','405.00'],
+  ],[10,190,270,370,470,570,660,730,800,880]);
+  const r=parseBill([[...p,w('IGST (12.00%) 264.60',500,320,160),w('Grand Total ₹ 2,469.60',500,345,160)]],[],[]);
+  assert.equal(r.invoice.printedTotal,2469.60);assert.equal(r.invoice.printedSubtotal,2205);assert.equal(r.invoice.printedTax,264.60);
+  assert.deepEqual(r.items.map(i=>[i.batch,i.expiry,i.hsn,i.unit,i.qty,i.mrp,i.rate,i.gst,i.printedAmount]),
+   [['A1','12/26','30045031','TBS',10,50,40,12,360],['30045031','12/25','30045031','BTL',20,90,80,12,1440],['C23456','12/24','30042019','PKG',10,55,45,12,405]]);
+  assert.equal(totalInWords('TWO THOUSAND FOUR HUNDRED AND SIXTY-NINE RUPEES AND SIXTY PAISA ONLY'),2469.60);
+});
+
+test('retry may add a missed row but cannot alter an existing row or collapse duplicate names',async()=>{
+  const {acceptOCRRetry}=await import('../src/ocr/retry.ts');
+  const r=parseBill([page],vendors,medicines);
+  const candidate={...r,items:[r.items[0],{...r.items[0],id:'new',qty:12}]};
+  assert.equal(acceptOCRRetry(r,candidate),true);
+  assert.equal(acceptOCRRetry(r,{...candidate,items:candidate.items.map(i=>({...i,rate:999}))}),false);
+});

@@ -5,15 +5,16 @@ const validNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(
 const validHSN=(v?:string)=>/^\d{4,8}$/.test(v??'');
 const validExpiry=(v:string)=>/^(0[1-9]|1[0-2])\/\d{2}$/.test(v);
 const numbers=['qty','rate','printedAmount','gst','discount','mrp','free'] as const;
-const invoiceNumbers=['printedTotal','printedSubtotal','printedTax','roundOff'] as const;
+const invoiceNumbers=['printedTotal','printedSubtotal','printedTax','roundOff','printedDiscount'] as const;
 const invoiceText=['gstin','number','date'] as const;
 
 export function needsOCRRetry(result:Extraction){
-  return !result.items.length||result.items.some(i=>!validNumber(i.qty)||!validNumber(i.rate)||
+  return !result.items.length||!result.invoice.number||!result.invoice.date||!validNumber(result.invoice.printedTotal)||
+    result.invoice.extractionWarnings?.some(w=>/missing|reconcile|misread/i.test(w))===true||result.items.some(i=>!validNumber(i.qty)||!validNumber(i.rate)||
     !validNumber(i.printedAmount)||!validNumber(i.gst)||(i.category==='medicine'&&(!validHSN(i.hsn)||!validNumber(i.mrp))));
 }
 function score(result:Extraction){
-  return result.items.reduce((n,i)=>n+Number(!!i.billName)+Number(validHSN(i.hsn))+
+  return invoiceNumbers.reduce((n,k)=>n+Number(validNumber(result.invoice[k])),0)+invoiceText.reduce((n,k)=>n+Number(!!result.invoice[k]),0)+result.items.reduce((n,i)=>n+Number(!!i.billName)+Number(validHSN(i.hsn))+
     numbers.reduce((s,k)=>s+Number(validNumber(i[k])),0)+Number(!!i.pack)+Number(!!i.batch)+Number(validExpiry(i.expiry)),0);
 }
 /** Choose the complete alternative scan only when it adds usable data without
@@ -28,14 +29,23 @@ export function acceptOCRRetry(original:Extraction,candidate:Extraction){
     const a=original.invoice[k].trim().toUpperCase(),b=candidate.invoice[k].trim().toUpperCase();
     if(a&&a!==b)return false;
   }
-  if(original.invoice.vendorOnBill&&!candidate.invoice.vendorOnBill)return false;
-  if(original.items.length&&original.items.length!==candidate.items.length)return false;
-  for(let n=0;n<original.items.length;n++){
-    const a=original.items[n],b=candidate.items[n];
-    if(a.category!==b.category||(!b.billName&&a.billName))return false;
+  const normalized=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const vendorA=normalized(original.invoice.vendorOnBill),vendorB=normalized(candidate.invoice.vendorOnBill);
+  if(vendorA&&!vendorB.includes(vendorA))return false;
+  if(original.invoice.currency&&original.invoice.currency!==candidate.invoice.currency)return false;
+  // More rows are allowed only when every original row is preserved in order,
+  // including duplicates. Do not silently replace a known quantity or rate.
+  const name=normalized;
+  let previous=-1;
+  for(const a of original.items){
+    const index=candidate.items.findIndex((b,n)=>n>previous&&name(a.billName)===name(b.billName)&&numbers.every(k=>!validNumber(a[k])||(validNumber(b[k])&&Math.abs(a[k]-b[k])<=0.01)));
+    if(index<0)return false;
+    previous=index;
+    const b=candidate.items[index];
+    if(a.category==='medicine'&&b.category!=='medicine')return false;
     if(validHSN(a.hsn)&&a.hsn!==b.hsn)return false;
     if(validExpiry(a.expiry)&&a.expiry!==b.expiry)return false;
-    if(a.batch&&!b.batch||a.pack&&!b.pack)return false;
+    if(a.batch&&normalized(a.batch)!==normalized(b.batch)||a.pack&&normalized(a.pack)!==normalized(b.pack)||a.unit&&normalized(a.unit)!==normalized(b.unit??''))return false;
     for(const k of numbers){
       const x=a[k],y=b[k];
       if(validNumber(x)&&(!validNumber(y)||Math.abs(x-y)>0.01))return false;
@@ -43,3 +53,4 @@ export function acceptOCRRetry(original:Extraction,candidate:Extraction){
   }
   return score(candidate)>score(original);
 }
+

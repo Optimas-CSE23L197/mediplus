@@ -9,7 +9,7 @@ import { MEDICINES, VENDORS, type Item } from '@/data/mock';
 import { logOCR } from '@/ocr/debug';
 import { invoiceIssues, itemIssues, lineAmounts, money, totals, usePurchase } from '@/store/purchase';
 
-function ItemRow({ item }: { item: Item }) {
+function ItemRow({ item, currency }: { item: Item; currency?: string }) {
   const issues = itemIssues(item);
   const color = issues.some((i) => i.level === 'error') ? C.danger : issues.length ? C.warn : C.primary;
   const name = item.billName || 'Unreadable product';
@@ -24,13 +24,14 @@ function ItemRow({ item }: { item: Item }) {
       <View style={{ flex: 1, padding: S.md, gap: 2 }}>
         <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <T v="heading" style={{ flex: 1 }}>{name}</T>
-          <T v="heading">{money(item.printedAmount ?? lineAmounts(item).total)}</T>
+          <T v="heading">{money(item.printedAmount ?? lineAmounts(item).total,currency)}</T>
         </Row>
         {mapped && <T v="small" color={C.muted}>Matched: {mapped}</T>}
         <T v="small" color={C.muted}>
-          {item.qty ?? '—'} {item.unit ?? ''} · Rate {money(item.rate)}{item.rateSource==='calculated'?' (calculated)':''} · GST {item.gst===null?'—':item.gst+'%'}
+          {item.qty ?? '—'} {item.unit ?? ''} · Rate {money(item.rate,currency)}{item.rateSource==='calculated'?' (calculated)':''} · GST {item.gst===null?'—':item.gst+'%'}
         </T>
-        <T v="small" color={C.muted}>Printed amount: {money(item.printedAmount ?? null)} · Discount: {item.discount===null?'—':item.discount+'%'}</T>
+        <T v="small" color={C.muted}>Printed amount: {money(item.printedAmount ?? null,currency)} · Discount: {item.discount===null?'—':item.discount+'%'}</T>
+        {item.category==='medicine' && <T v="small" color={C.muted}>Batch {item.batch||'—'} · Exp. {item.expiry||'—'} · HSN {item.hsn||'—'} · MRP {money(item.mrp,currency)}</T>}
         {issues.map((i) => (
           <T key={i.text} v="small" color={i.level === 'error' ? C.danger : C.warn} style={{ fontFamily: F.bold }}>
             {i.text}
@@ -111,13 +112,14 @@ export default function Review() {
         <Button title="Add product" kind="secondary" icon="add" onPress={() => router.push('/item')} />
       </Row>
       {items.map((i) => (
-        <ItemRow key={i.id} item={i} />
+        <ItemRow key={i.id} item={i} currency={invoice.currency} />
       ))}
 
       <View style={s.slip}>
         {[
           ['Printed subtotal', invoice.printedSubtotal ?? null],
           ['Printed tax', invoice.printedTax ?? null],
+          ['Printed invoice discount', invoice.printedDiscount ?? null],
           ['Printed round-off', invoice.roundOff ?? null],
           ['Gross amount (calculated)', t.gross],
           ['Discount', t.discount === null ? null : -t.discount],
@@ -125,15 +127,15 @@ export default function Review() {
         ].map(([label, value]) => (
           <Row key={label} style={{ justifyContent: 'space-between' }}>
             <T color={C.muted}>{label}</T>
-            <T>{money(value as number | null)}</T>
+            <T>{money(value as number | null,invoice.currency)}</T>
           </Row>
         ))}
         <View style={s.tear} />
         <Row style={{ justifyContent: 'space-between' }}>
           <T v="heading">Calculated total</T>
-          <T v="amount">{money(calculatedTotal)}</T>
+          <T v="amount">{money(calculatedTotal,invoice.currency)}</T>
         </Row>
-        <Row style={{justifyContent:'space-between'}}><T v="heading">Printed invoice total</T><T v="amount">{money(invoice.printedTotal)}</T></Row>
+        <Row style={{justifyContent:'space-between'}}><T v="heading">Printed invoice total</T><T v="amount">{money(invoice.printedTotal,invoice.currency)}</T></Row>
       </View>
 
       <Picker
@@ -157,3 +159,4 @@ const s = StyleSheet.create({
   slip: { backgroundColor: C.surface, padding: S.lg, gap: S.sm, borderWidth: 1, borderColor: C.line, borderRadius: R.sm },
   tear: { borderTopWidth: 2, borderStyle: 'dashed', borderColor: C.line, marginVertical: S.xs },
 });
+

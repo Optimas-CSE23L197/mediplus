@@ -78,7 +78,7 @@ export default function Processing() {
           }
         }
         if(cancelled)return;
-        const completed=completeLines(result.items,result.invoice.printedTax??null);
+        const completed=completeLines(result.items,result.invoice.currency==='$'?null:result.invoice.printedTax??null);
         const incomplete=completed.items.some(i=>i.qty===null||i.rate===null||i.printedAmount==null);
         const extractionWarnings=[...warnings,...(result.invoice.extractionWarnings??[]),...completed.warnings];
         if(!result.items.length)extractionWarnings.push('No product rows extracted. Use OCR debug to see raw text; retake the photo or enter rows manually.');
@@ -89,10 +89,10 @@ export default function Processing() {
           const fields={...result.invoice,layoutText:undefined,extractionWarnings:invoice.extractionWarnings};
           logOCR('MEDIPLUS OCR JSON',JSON.stringify({invoice:fields,items:completed.items},null,2));
           // Something is missing: the word positions are needed to find out why.
-          if(!result.items.length||incomplete)words.forEach((page,i)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(i+1),JSON.stringify(page)));
+          if(!result.items.length||incomplete||result.invoice.printedTotal===null||!result.invoice.date||extractionWarnings.some(w=>/reconcile|missing|misread/i.test(w)))words.forEach((page,i)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(i+1),JSON.stringify(page)));
         }
-        // The purchase API takes only product, quantity, rate, discount, GST and amount.
-        setItems(completed.items.map(i=>({...i,category:'general' as const,hsn:'',batch:'',expiry:'',pack:'',unit:'',mrp:null,free:null})));
+        // Preserve all observed fields for review, even those not required by the purchase API.
+        setItems(completed.items);
       }catch(e){
         const extractionWarnings=[...warnings,'Text was captured but invoice parsing failed: '+(e instanceof Error?e.message:'Unknown error')];
         setInvoice({scannedText:raw.join('\n\n'),ocrPages:diagnostics,ocrWords:__DEV__?words:undefined,extractionWarnings});
@@ -107,3 +107,4 @@ export default function Processing() {
     <Card><Row><ActivityIndicator color={C.primary}/><T>{status}</T></Row></Card>
   </Screen>;
 }
+

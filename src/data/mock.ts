@@ -54,6 +54,8 @@ export type Invoice = {
   extractionWarnings?: string[];
   roundOff?: number | null;
   printedTax?: number | null;
+  printedDiscount?: number | null;
+  currency?: string; // printed currency symbol, not inferred country/currency code
   printedSubtotal?: number | null;
   scannedText?: string;
   layoutText?: string;
@@ -88,3 +90,4 @@ export const HISTORY: Bill[] = [
   { id: 'h3', vendor: 'Bengal Pharma Agencies', number: 'BPA-0931', date: '26 Dec', amount: 3210, status: 'failed' },
   { id: 'h4', vendor: 'Eastern Medico Supply', number: 'EMS-4390', date: '22 Dec', amount: 15672, status: 'submitted' },
 ];
+
