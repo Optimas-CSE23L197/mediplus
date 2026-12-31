@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBill, toNumber, toExpiry, matchMaster } from '../src/ocr/parse-bill.ts';
 import { completeLines } from '../src/ocr/complete.ts';
+import { totalInWords } from '../src/ocr/words-total.ts';
 import { totals, itemIssues, isInvoiceDate, invoiceIssues } from '../src/ocr/validate-bill.ts';
 
 const vendors=[{code:'V1',name:'ABC Pharma',detail:'19ABCDE1234F1Z5'}];
@@ -333,4 +334,19 @@ test('a missing quantity, rate or amount is calculated from the other two and GS
   [[20,207.63,4152.6,0,18],[2,33.9,67.8,0,18],[2,237.29,474.58,0,18]]);
  const unreadable=completeLines([line(1000,null,null)],858.5);
  assert.deepEqual([unreadable.items[0].rate,unreadable.items[0].printedAmount,unreadable.items[0].gst],[null,null,null]);
+});
+
+test('split and missing decimal points are recovered, and MRP is not taken as GST',()=>{
+ const at=(text,x,y)=>positioned(text,x,y,text.length*8);
+ const line=(y,name,rate,mrp,gst,amount)=>[at(name,40,y),at('1000',300,y),at(mrp,400,y),...rate,at(gst,600,y),at(amount,700,y),at('00',700+amount.length*8+3,y)];
+ const r=parseBill([[...line(200,'DRIP SET',[at('11.96',500,200)],'230.00','5o','11960'),...line(230,'SYRINGE SET',[at('521',500,230)],'12.00','50','5210')]],[],[]);
+ assert.deepEqual(r.items.map(i=>[i.billName,i.qty,i.rate,i.gst,i.printedAmount]),
+  [['DRIP SET',1000,11.96,null,11960],['SYRINGE SET',1000,5.21,null,5210]]);
+});
+
+test('bill total is read from the amount in words',()=>{
+ assert.equal(totalInWords('(RUPEES FOUR THOUSAND FOUR HUNDRED THIRTY ONE ONLY)'),4431);
+ assert.equal(totalInWords('Amount in words: Rs Eighteen Thousand and Twenty Nine only'),18029);
+ assert.equal(totalInWords('Rupees One Lakh Five Only'),100005);
+ assert.equal(totalInWords('Rupees Four Th0usand Only'),null);
 });

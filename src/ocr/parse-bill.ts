@@ -1,5 +1,6 @@
 // Position-based invoice parsing. Do not infer unreadable values or auto-select fuzzy medicine matches.
-import { readItems } from './items-core.ts';
+import { joinSplitDecimals, readItems } from './items-core.ts';
+import { totalInWords } from './words-total.ts';
 import type { Invoice, Item, Master, Match } from '../data/mock';
 
 export type Word = { text: string; x: number; y: number; width: number; height: number };
@@ -546,6 +547,7 @@ const verified=(items:{qty:number|null;rate:number|null;discount:number|null;pri
   items.filter(i=>!!i.qty&&i.rate!==null&&i.printedAmount!=null&&agrees(i.qty,i.rate,i.discount??0,i.printedAmount)).length;
 
 export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[], rawPages:string[]=[]): {invoice:Invoice;items:Item[]} {
+  pages = pages.map(joinSplitDecimals);
   const recoverableRates=new Set<Item>();
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
   let printedTotal:number|null=null, printedSubtotal:number|null=null, roundOff:number|null=null;
@@ -678,9 +680,14 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
     if(!(header||tableRows)||(!tableRows&&!sawFooter))warnings.push(`Page ${pageIndex+1}: no readable product table; check for missing items.`);
   }
   stripRowMarks(items);
+  const spelled=totalInWords(allRows.join(' '))??totalInWords(rawPages.join(' '));
+  if(spelled!==null&&(printedTotal===null||Math.abs(printedTotal-spelled)>=1)){
+    if(printedTotal!==null)warnings.push('Bill total taken from the amount in words; the printed figure was read differently. Verify it.');
+    printedTotal=spelled;
+  }
   // Unlabelled footer tables: accept figures only when they add up to the grand total.
   const sum=items.length&&items.every(i=>i.printedAmount!=null)?rounded(items.reduce((s,i)=>s+i.printedAmount!,0)):null;
-  if(sum!==null&&printedTotal!==null&&explicitPrintedTax===null){
+  if(sum!==null&&printedTotal!==null&&(explicitPrintedTax===null||Math.abs(sum+explicitPrintedTax-printedTotal)>1)){
     const figures=(allRows.join(' ').match(/\d[\d,]*\.\d{2}(?!\d)/g)??[]).map(f=>toNumber(f)!);
     // A single tax figure, or equal CGST and SGST halves.
     const fits=(value:number)=>value>0&&value<sum*0.45&&Math.abs(sum+value-printedTotal!)<=1&&TYPICAL_GST.some(r=>r>0&&Math.abs(sum*r/100-value)<=0.2);

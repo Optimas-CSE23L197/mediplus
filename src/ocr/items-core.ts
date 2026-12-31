@@ -11,11 +11,11 @@ export type CoreItem = {
 
 const GST = [0.25, 3, 5, 12, 18, 28, 40];
 const HALF_GST = [1.5, 2.5, 6, 9, 14, 20];
-const UNIT = /^(?:nos?\.?|pcs?\.?|pkt\.?|box|btl|strips?|units?|kgs?|ltr|mtr|set)$/i;
+const UNIT = /^(?:nos?\.?|pcs?\.?|pkt\.?|box|btl|strips?|units?|kgs?|ltr|mtr)$/i;
 const SUMMARY = /\b(?:total|sub ?total|cgst|sgst|igst|round(?:ed|ing)? ?off|balance|rupees|discount|freight)\b/i;
 
 type Num = { value: number; decimal: boolean; word: Word; x: number; right: number };
-type Match = { q: Num; r: Num; a: Num; discount: number; gst: number | null; weight: number };
+type Match = { q: Num; r: Num; a: Num; discount: number; gst: number | null; weight: number; rate?: number };
 
 export function readNumber(text: string): { value: number; decimal: boolean } | null {
   let t = text.trim().replace(/^(?:₹|rs\.?|inr|\$)\s*/i, '').replace(/[|\]\[]/g, '').replace(/(?:\s*(?:%|\/-))$/, '')
@@ -28,12 +28,29 @@ export function readNumber(text: string): { value: number; decimal: boolean } | 
 }
 
 const centerY = (w: Word) => w.y + w.height / 2;
+
+// ML Kit often breaks "11960.00" at the faint decimal point into "11960" and "00".
+export function joinSplitDecimals(words: Word[]): Word[] {
+  const used = new Set<Word>();
+  const whole = words.filter(w => /^\d[\d,]*$/.test(w.text));
+  const joined = new Map<Word, Word>();
+  for (const paise of words.filter(w => /^[0Oo]{2}$/.test(w.text))) {
+    const left = whole.find(w => !joined.has(w) && w !== paise && Math.abs(centerY(w) - centerY(paise)) <= w.height * 0.6 &&
+      paise.x - (w.x + w.width) >= -2 && paise.x - (w.x + w.width) <= w.height * 0.8);
+    if (!left) continue;
+    used.add(paise);
+    joined.set(left, { ...left, text: `${left.text}.00`, width: paise.x + paise.width - left.x });
+  }
+  return words.filter(w => !used.has(w)).map(w => joined.get(w) ?? w);
+}
 const close = (computed: number, amount: number) => Math.abs(computed - amount) <= Math.max(0.05, amount * 0.001);
 
 function explain(q: Num, r: Num, a: Num, row: Num[]): Omit<Match, 'q' | 'r' | 'a'> | null {
   if (q.value <= 0 || r.value <= 0 || a.value <= 0 || q.value > 100000) return null;
   const gross = q.value * r.value;
   if (close(gross, a.value)) return { discount: 0, gst: null, weight: 1 };
+  // A rate read without its decimal point: "521" for 5.21.
+  if (!r.decimal && r.value >= 100 && close(gross / 100, a.value)) return { discount: 0, gst: null, rate: r.value / 100, weight: 0.8 };
   const others = row.filter(n => n !== q && n !== r && n !== a);
   for (const d of others)
     if (d.value > 0 && d.value < 90 && close(gross * (1 - d.value / 100), a.value)) return { discount: d.value, gst: null, weight: 0.9 };
@@ -42,7 +59,8 @@ function explain(q: Num, r: Num, a: Num, row: Num[]): Omit<Match, 'q' | 'r' | 'a
 }
 
 function rowGst(row: Num[], used: Num[]): number | null {
-  const others = row.filter(n => !used.includes(n));
+  // GST is printed to the right of the rate; a matching figure on the left is an MRP.
+  const others = row.filter(n => !used.includes(n) && n.x > used[used.length - 1].x);
   const full = others.find(n => GST.includes(n.value));
   if (full) return full.value;
   const halves = others.filter(n => HALF_GST.includes(n.value));
@@ -111,8 +129,8 @@ export function readItems(words: Word[]): CoreItem[] {
 
   type Line = { y: number; qty: number; rate: number; amount: number; discount: number; gst: number | null; qtyCalculated: boolean; rateCalculated: boolean };
   const lines: Line[] = rows.map(m => ({
-    y: level(m.a.word), qty: m.q.value, rate: m.r.value, amount: m.a.value, discount: m.discount,
-    gst: m.gst ?? rowGst(nums.filter(n => Math.abs(level(n.word) - level(m.a.word)) <= h * 0.55), [m.q, m.r, m.a]),
+    y: level(m.a.word), qty: m.q.value, rate: m.rate ?? m.r.value, amount: m.a.value, discount: m.discount,
+    gst: m.gst ?? rowGst(nums.filter(n => Math.abs(level(n.word) - level(m.a.word)) <= h * 0.55), [m.q, m.a, m.r]),
     qtyCalculated: false, rateCalculated: false,
   }));
   // Lines where one of quantity or rate was not read: work it out from the other two.
