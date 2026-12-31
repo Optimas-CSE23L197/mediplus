@@ -79,7 +79,8 @@ export default function Processing() {
         if(cancelled)return;
         const extractionWarnings=[...warnings,...(result.invoice.extractionWarnings??[])];
         if(!result.items.length)extractionWarnings.push('No product rows extracted. Use OCR debug to see raw text; retake the photo or enter rows manually.');
-        const invoice={...result.invoice,scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...new Set(extractionWarnings)],ocrWords:__DEV__?words:undefined};
+        const shown=extractionWarnings.filter(w=>!w.startsWith('General purchase layout'));
+        const invoice={...result.invoice,scannedText:raw.join('\n\n'),ocrPages:diagnostics,extractionWarnings:[...new Set(shown)],ocrWords:__DEV__?words:undefined};
         setInvoice(invoice);
         if(__DEV__){
           const fields={...result.invoice,layoutText:undefined,extractionWarnings:invoice.extractionWarnings};
@@ -87,7 +88,8 @@ export default function Processing() {
           // Nothing extracted: the word positions are needed to find out why.
           if(!result.items.length)words.forEach((page,i)=>logOCR('MEDIPLUS OCR WORDS PAGE '+(i+1),JSON.stringify(page)));
         }
-        setItems(result.items);
+        // The purchase API takes only product, quantity, rate, discount, GST and amount.
+        setItems(result.items.map(i=>({...i,category:'general' as const,hsn:'',batch:'',expiry:'',pack:'',unit:'',mrp:null,free:null})));
       }catch(e){
         const extractionWarnings=[...warnings,'Text was captured but invoice parsing failed: '+(e instanceof Error?e.message:'Unknown error')];
         setInvoice({scannedText:raw.join('\n\n'),ocrPages:diagnostics,ocrWords:__DEV__?words:undefined,extractionWarnings});

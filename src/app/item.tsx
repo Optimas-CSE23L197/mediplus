@@ -7,10 +7,9 @@ import { C } from '@/constants/theme';
 import { MEDICINES, type Item } from '@/data/mock';
 import { itemIssues, lineAmounts, money, nextId, usePurchase } from '@/store/purchase';
 
-type NumberKey = 'qty' | 'free' | 'mrp' | 'rate' | 'discount' | 'gst' | 'printedAmount';
+type NumberKey = 'qty' | 'rate' | 'discount' | 'gst' | 'printedAmount';
 const numberFields: [NumberKey, string][][] = [
-  [['qty', 'Quantity'], ['free', 'Free quantity']],
-  [['mrp', 'MRP'], ['rate', 'Purchase rate']],
+  [['qty', 'Quantity'], ['rate', 'Purchase rate']],
   [['discount', 'Discount %'], ['gst', 'GST %']],
   [['printedAmount', 'Printed amount']],
 ];
@@ -62,17 +61,6 @@ export default function ItemEditor() {
         <T v="heading" color={master ? C.ink : C.primary}>{master?.name ?? 'Choose from master list'}</T>
       </Card>
       <Field label="Product name on bill" value={item.billName} onChangeText={(billName)=>patch({billName})}/>
-      <Field label="Unit (Nos, PKT, etc.)" value={item.unit??''} onChangeText={(unit)=>patch({unit})}/>
-      <Row>
-        <Button title="General item" kind={item.category==='general'?'primary':'secondary'} style={{flex:1}} onPress={()=>patch({category:'general'})}/>
-        <Button title="Medical item" kind={item.category!=='general'?'primary':'secondary'} style={{flex:1}} onPress={()=>patch({category:'medicine'})}/>
-      </Row>
-      <Row style={{ alignItems: 'flex-end' }}>
-        <Field label="Batch number" value={item.batch} onChangeText={(batch) => patch({ batch })} autoCapitalize="characters" style={{ flex: 1 }} />
-        <Field label="Expiry (MM/YY)" value={item.expiry} onChangeText={(expiry) => patch({ expiry })} keyboardType="numbers-and-punctuation" maxLength={5} style={{ flex: 1 }} />
-      </Row>
-      <Field label="Pack size" value={item.pack} onChangeText={(pack) => patch({ pack })} />
-      <Field label="HSN code" value={item.hsn ?? ''} onChangeText={(hsn) => patch({ hsn })} />
       {numberFields.map((pair) => (
         <Row key={pair[0][0]} style={{ alignItems: 'flex-end' }}>
           {pair.map(([key, label]) => (

@@ -1,4 +1,5 @@
 // Position-based invoice parsing. Do not infer unreadable values or auto-select fuzzy medicine matches.
+import { readItems } from './items-core.ts';
 import type { Invoice, Item, Master, Match } from '../data/mock';
 
 export type Word = { text: string; x: number; y: number; width: number; height: number };
@@ -540,6 +541,10 @@ function quality(items:Item[]){
   },0);
 }
 
+// How many lines are proven by their own arithmetic.
+const verified=(items:{qty:number|null;rate:number|null;discount:number|null;printedAmount?:number|null}[])=>
+  items.filter(i=>!!i.qty&&i.rate!==null&&i.printedAmount!=null&&agrees(i.qty,i.rate,i.discount??0,i.printedAmount)).length;
+
 export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[], rawPages:string[]=[]): {invoice:Invoice;items:Item[]} {
   const recoverableRates=new Set<Item>();
   const items: Item[] = [], warnings:string[]=[], allRows:string[]=[], headerRows:string[]=[];
@@ -658,7 +663,19 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
       for(let w=warnings.length-1;w>=0;w--)if(warnings[w].startsWith(`Page ${pageIndex+1}: check wrapped`))warnings.splice(w,1);
       warnings.push('Tilted photo: rows were matched column by column. Verify the values against the bill.');
     }
-    if(!header||(!tableRows&&!sawFooter))warnings.push(`Page ${pageIndex+1}: no readable product table; check for missing items.`);
+    // Headings unknown or table unreadable: fall back to the arithmetic every item line shares.
+    const core=readItems(words);
+    const coreItems=core.map((c,n):Item=>({id:`ocr-${firstItem+n+1}`,billName:fixZeroes(c.billName),...matchMaster(c.billName,medicines,''),
+      category:'general',unit:'',pack:'',hsn:'',batch:'',expiry:'',qty:c.qty,free:null,mrp:null,rate:c.rate,
+      rateSource:c.rateCalculated?'calculated':'ocr',discount:c.discount,gst:c.gst,printedAmount:c.amount,
+      ...(c.qtyCalculated?{qtyCalculated:true}:{})}));
+    if(core.filter(c=>!c.qtyCalculated&&!c.rateCalculated).length>verified(items.slice(firstItem))&&coreItems.length>=items.length-firstItem){
+      items.splice(firstItem,items.length-firstItem,...coreItems);
+      tableRows=coreItems.length;
+      for(let w=warnings.length-1;w>=0;w--)if(warnings[w].startsWith(`Page ${pageIndex+1}: `))warnings.splice(w,1);
+      warnings.push('Items were read from quantity, rate and amount. Check every line against the bill.');
+    }
+    if(!(header||tableRows)||(!tableRows&&!sawFooter))warnings.push(`Page ${pageIndex+1}: no readable product table; check for missing items.`);
   }
   stripRowMarks(items);
   // Unlabelled footer tables: accept figures only when they add up to the grand total.
@@ -676,6 +693,15 @@ export function parseBill(pages: Word[][], vendors: Master[], medicines: Master[
         for(const i of items)i.gst=rate;
         warnings.push('Invoice-level GST rate applied because printed tax totals reconcile; verify before saving.');
       }
+    }
+  }
+  // Lines that show GST all agree and the footer prints that tax on the full item value.
+  const seen=[...new Set(items.map(i=>i.gst).filter(g=>g!==null))];
+  if(sum!==null&&seen.length===1&&items.some(i=>i.gst===null)){
+    const tax=sum*seen[0]!/100;
+    if((allRows.join(' ').match(/\d[\d,]*\.\d{2}(?!\d)/g)??[]).some(f=>Math.abs(toNumber(f)!-tax)<=0.05)){
+      for(const i of items)i.gst??=seen[0];
+      warnings.push('GST was not read on every line; filled from the matching footer tax. Verify before saving.');
     }
   }
   if(items.some(i=>i.qtyCalculated))warnings.push('Some quantities were not read and were calculated from amount and rate. Verify them.');

@@ -296,3 +296,31 @@ test('missing line amount is filled only when the bill total reconciles',()=>{
  assert.equal(parseBill([[...head,...body,...foot('525.00')]],[],[]).items[1].printedAmount,200);
  assert.equal(parseBill([[...head,...body,...foot('900.00')]],[],[]).items[1].printedAmount,null);
 });
+
+const sheet=(lines,xs,slope=0)=>lines.flatMap((l,r)=>l.map((t,c)=>t&&positioned(t,xs[c],200+r*30-slope*xs[c],Math.max(20,t.length*8))).filter(Boolean));
+
+test('unknown headings and layout: items are found from quantity, rate and amount',()=>{
+ const page=sheet([
+  ['Goods supplied','Code no','How many','Each','Line value'],
+  ['Alpha Tablet','30049099','2','130.00','260.00'],
+  ['Beta Syrup','30049011','4','55.00','220.00'],
+  ['Gamma Drops','30049012',null,'12.00','60.00'],
+ ],[40,300,420,520,640],0.04);
+ const r=parseBill([page],[],[]);
+ assert.deepEqual(r.items.map(i=>[i.billName,i.qty,i.rate,i.printedAmount]),
+  [['Alpha Tablet',2,130,260],['Beta Syrup',4,55,220],['Gamma Drops',5,12,60]]);
+ assert.equal(r.items[2].qtyCalculated,true);
+});
+
+test('line discount and tax-inclusive amounts are explained',()=>{
+ const xs=[40,300,400,500,600];
+ const discounted=parseBill([sheet([['Alpha Tablet','10','20.00','5','190.00'],['Beta Syrup','3','100.00','5','285.00']],xs)],[],[]);
+ assert.deepEqual(discounted.items.map(i=>i.discount),[5,5]);
+ const inclusive=parseBill([sheet([['Alpha Tablet','2','100.00',null,'236.00'],['Beta Syrup','5','10.00',null,'59.00']],xs)],[],[]);
+ assert.deepEqual(inclusive.items.map(i=>[i.qty,i.rate,i.gst]),[[2,100,18],[5,10,18]]);
+});
+
+test('text whose figures do not multiply out is not turned into items',()=>{
+ const page=sheet([['Phone','373','2324','917'],['Account','503','0052','2151']],[40,300,400,500]);
+ assert.equal(parseBill([page],[],[]).items.length,0);
+});
